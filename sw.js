@@ -1,4 +1,4 @@
-const CACHE_NAME = 'integration-studio-v31';
+const CACHE_NAME = 'integration-studio-v33';
 const ASSETS = [
   './',
   './index.html',

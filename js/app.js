@@ -131,14 +131,19 @@ function applyQuickEx(idx) {
     item.v.forEach((v, i) => { const el = $("c" + (i + 1)); if (el) el.value = v });
     if (item.ax) S.ax = item.ax;
   }
-  if (S.mode === "rev" && $("ang")) {
-    $("ang").value = 360;
-    if ($("angv")) $("angv").textContent = "360°";
+  if (S.mode === "rev") {
+    if ($("c5")) $("c5").value = (item.v && item.v[4]) || "";
+    if ($("c6")) $("c6").value = (item.v && item.v[5]) || "";
+    if ($("axc")) $("axc").value = item.axc !== undefined ? String(item.axc) : "0";
+    if ($("ang")) {
+      $("ang").value = 360;
+      if ($("angv")) $("angv").textContent = "360°";
+    }
   }
   update();
 }
 const opts = a => a.map((r, i) => `<option value="${i}">${r.n}</option>`).join("");
-const row = (l, i, a, b) => `<div class="field"><label for="c${i}">${l}</label><div class="two"><input id="c${i}" inputmode="none" value="${a}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="${l}: first"><input id="c${i + 1}" inputmode="none" value="${b}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="${l}: second"></div></div>`;
+const row = (l, i, a, b, phA = "", phB = "") => `<div class="field"><label for="c${i}">${l}</label><div class="two"><input id="c${i}" inputmode="none" value="${a}" placeholder="${esc(phA)}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="${l}: first"><input id="c${i + 1}" inputmode="none" value="${b}" placeholder="${esc(phB)}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="${l}: second"></div></div>`;
 const fld = (l, id, a, ph = "") => `<div class="field"><label for="${id}">${l}</label><input id="${id}" inputmode="none" value="${a}" placeholder="${ph}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="${l}"></div>`;
 const HINT = `<div class="hint">Type like x^2, sqrt(1-x^2), 2x, sin(x), pi. The graph updates as you type.</div>`;
 const cfC = () => fld("f(x, y)", "c0", S.fxy !== undefined ? S.fxy : "1", "e.g. 1, x*y, x^2+y^2") + row("x from … to", 1, "0", "4") + row("y from … to (use x)", 3, "x^2/2", "2x") + HINT;
@@ -1263,9 +1268,16 @@ const cfR = () => {
   const fEx = isY ? "2*sqrt(y)" : "sqrt(x)";
   const fPh = isY ? "e.g. 2*sqrt(y), y^2, 4-y" : "e.g. sqrt(x), x^2, sin(x)";
   const axisName = isY ? "y-axis" : "x-axis";
+  const xRow = isY
+    ? row("x from … to (optional)", 5, "", "", "min (auto)", "max (auto)")
+    : row("x from … to", 1, "0", "4");
+  const yRow = isY
+    ? row("y from … to", 1, "0", "4")
+    : row("y from … to (optional)", 5, "", "", "min (auto)", "max (auto)");
   return `<div class="field"><label>Curve form</label><div class="seg" id="rev-var"><button type="button" data-v="x"${!isY ? ' aria-pressed="true"' : ""}>y = f(x)</button><button type="button" data-v="y"${isY ? ' aria-pressed="true"' : ""}>x = f(y)</button></div></div>` +
     fld(`Function ${depChar} = f(${varChar})`, "c4", fEx, fPh) +
-    row(`${varChar} from … to`, 1, "0", "4") +
+    xRow +
+    yRow +
     fld(`Inner curve ${depChar} = g(${varChar}) (use 0 for ${axisName})`, "c3", "0", `0 for ${axisName}, or second curve`) +
     HINT;
 };
@@ -1296,791 +1308,1017 @@ function play() {
 }
 function drawRev() {
   const cleanRevExpr = (s, def = "") => {
-    const isY = S.revVar === "y";
-    const varName = isY ? "y" : "x";
     const c = String(s || "").trim().replace(/^(?:[xy]|f\([xy]\)|g\([xy]\))\s*=\s*/i, "").trim();
     return c || def;
   };
   const isY = S.revVar === "y", varName = isY ? "y" : "x", depVar = isY ? "x" : "y";
-  const v = k => $("c" + k).value, a = num(v(1)), b = num(v(2)), g0 = mk(cleanRevExpr(v(3), "0"), [varName]), f0 = mk(cleanRevExpr(v(4)), [varName]), X = S.ax === "x";
+  const v = k => $("c" + k) ? $("c" + k).value : "";
+  const a = num(v(1)), b = num(v(2)), g0 = mk(cleanRevExpr(v(3), "0"), [varName]), f0 = mk(cleanRevExpr(v(4)), [varName]), X = S.ax === "x";
   if (!(b > a)) throw Error(varName + ": the first limit must be smaller than the second");
+
+  const axcRaw = $("axc") ? $("axc").value : "0";
+  const axcStr = cleanRevExpr(axcRaw, "0");
+  const axC = num(axcStr);
+  const axisVar = X ? "y" : "x";
+  const axisName = Math.abs(axC) < 1e-12 ? (X ? "x-axis" : "y-axis") : (axisVar + " = " + axcStr);
+
+  const depLoStr = cleanRevExpr(v(5)), depHiStr = cleanRevExpr(v(6));
+  const hasDepLo = depLoStr !== "", hasDepHi = depHiStr !== "";
+  const hasDepClip = hasDepLo || hasDepHi;
+  const depLo = hasDepLo ? mk(depLoStr, [varName]) : () => -Infinity;
+  const depHi = hasDepHi ? mk(depHiStr, [varName]) : () => Infinity;
+  const depMeta = { hasDepLo, hasDepHi, hasDepClip, depLo, depHi, depLoStr, depHiStr, depVar, varName };
+
+  const evalAt = u => {
+    const p = f0(u), q = g0(u);
+    if (!isFinite(p) || !isFinite(q)) throw Error("The boundary curves are not defined for every " + varName + " in [" + a + ", " + b + "]");
+    const dL = hasDepLo ? depLo(u) : -Infinity;
+    const dU = hasDepHi ? depHi(u) : Infinity;
+    if (hasDepLo && !isFinite(dL)) throw Error("The " + depVar + " limits are not defined for every " + varName + " in [" + a + ", " + b + "]");
+    if (hasDepHi && !isFinite(dU)) throw Error("The " + depVar + " limits are not defined for every " + varName + " in [" + a + ", " + b + "]");
+    const rawL = Math.min(p, q), rawU = Math.max(p, q);
+    const l = Math.max(rawL, dL), h = Math.min(rawU, dU);
+    return { p, q, rawL, rawU, dL, dU, l, h, active: h > l + 1e-12 };
+  };
+
   const axisIsIndependent = (isY && !X) || (!isY && X);
-  if (!axisIsIndependent && a < 0) throw Error("For shell method (" + (isY ? "x-axis" : "y-axis") + "), use " + varName + " ≥ 0.");
+  if (!axisIsIndependent && !hasDepClip && a < axC - 1e-9 && b > axC + 1e-9) {
+    throw Error("For shell method about " + axisName + ", the region must lie on one side of " + axisVar + " = " + axcStr + ".");
+  }
   const ang = +$("ang").value * PI / 180;
   if ($("angv")) $("angv").textContent = Math.round(ang * 180 / PI) + "°";
-  const NX = 60, xs = [], lo = [], hi = [];
-  let ymin = 0, ymax = 0, R = 0;
+
+  const NX = 60;
+  let anyDepOrderValid = false;
   for (let i = 0; i <= NX; i++) {
-    const x = a + (b - a) * i / NX, p = f0(x), q = g0(x);
-    if (!isFinite(p) || !isFinite(q)) throw Error("The boundary curves are not defined for every " + varName + " in [" + a + ", " + b + "]");
-    xs.push(x);
-    const l = Math.min(p, q), u = Math.max(p, q);
-    lo.push(l);
-    hi.push(u);
-    ymin = Math.min(ymin, l);
-    ymax = Math.max(ymax, u);
-    R = Math.max(R, Math.abs(p), Math.abs(q));
+    const u = a + (b - a) * i / NX;
+    const ev = evalAt(u);
+    if (!hasDepLo || !hasDepHi || ev.dU > ev.dL) anyDepOrderValid = true;
   }
-  let A = 0, V = 0;
+  if (hasDepLo && hasDepHi && !anyDepOrderValid) {
+    throw Error(depVar + ": the first limit must be smaller than the second");
+  }
+
+  // Locate contiguous active intervals (exact via bisection when clipped)
+  const buildRun = (ra, rb, nSteps) => {
+    const xs = [], lo = [], hi = [];
+    for (let i = 0; i <= nSteps; i++) {
+      const u = ra + (rb - ra) * i / nSteps;
+      const ev = evalAt(u);
+      xs.push(u);
+      if (ev.active) {
+        lo.push(ev.l);
+        hi.push(ev.h);
+      } else {
+        const mid = Math.max(ev.rawL, Math.min(ev.rawU, hasDepLo && ev.dL > ev.rawU ? ev.rawU : hasDepHi && ev.dU < ev.rawL ? ev.rawL : (ev.l + ev.h) / 2));
+        lo.push(mid);
+        hi.push(mid);
+      }
+    }
+    return { a: ra, b: rb, xs, lo, hi };
+  };
+
+  const bisectBoundary = (uIn, uOut) => {
+    let loU = uIn, hiU = uOut;
+    for (let k = 0; k < 22; k++) {
+      const midU = (loU + hiU) / 2;
+      if (evalAt(midU).active) loU = midU; else hiU = midU;
+    }
+    return loU;
+  };
+
+  const activeRuns = [];
+  if (!hasDepClip) {
+    activeRuns.push(buildRun(a, b, NX));
+  } else {
+    const MS = 600;
+    let prevU = a, prevEv = evalAt(a), runStart = prevEv.active ? a : null;
+    for (let i = 1; i <= MS; i++) {
+      const u = a + (b - a) * i / MS, ev = evalAt(u);
+      if (!prevEv.active && ev.active) {
+        runStart = bisectBoundary(u, prevU);
+      } else if (prevEv.active && !ev.active && runStart !== null) {
+        const runEnd = bisectBoundary(prevU, u);
+        if (runEnd - runStart > 1e-7 * (b - a)) {
+          const ns = Math.max(16, Math.min(NX, Math.round(NX * (runEnd - runStart) / (b - a)) + 8));
+          activeRuns.push(buildRun(runStart, runEnd, ns));
+        }
+        runStart = null;
+      }
+      prevU = u; prevEv = ev;
+    }
+    if (runStart !== null && b - runStart > 1e-7 * (b - a)) {
+      const ns = Math.max(16, Math.min(NX, Math.round(NX * (b - runStart) / (b - a)) + 8));
+      activeRuns.push(buildRun(runStart, b, ns));
+    }
+  }
+
+  let A = 0, V = 0, minActiveU = Infinity, maxActiveU = -Infinity;
   const N = 3000, du = (b - a) / N, isDisk = axisIsIndependent;
   for (let i = 0; i < N; i++) {
-    const val = a + (i + .5) * du, p = f0(val), q = g0(val), u = Math.max(p, q), l = Math.min(p, q);
+    const val = a + (i + .5) * du, ev = evalAt(val);
+    if (!ev.active) continue;
+    if (val < minActiveU) minActiveU = val;
+    if (val > maxActiveU) maxActiveU = val;
+    const u = ev.h, l = ev.l;
     A += (u - l) * du;
     if (isDisk) {
-      const o = Math.max(Math.abs(u), Math.abs(l)), n = u * l < 0 ? 0 : Math.min(Math.abs(u), Math.abs(l));
+      const r1 = l - axC, r2 = u - axC;
+      const o = Math.max(Math.abs(r1), Math.abs(r2)), n = r1 * r2 < 0 ? 0 : Math.min(Math.abs(r1), Math.abs(r2));
       V += PI * (o * o - n * n) * du;
     } else {
-      V += TAU * val * (u - l) * du;
+      V += TAU * Math.abs(val - axC) * (u - l) * du;
     }
   }
   if (!isFinite(V)) throw Error("The boundary curves are not defined for every " + varName + " in [" + a + ", " + b + "]");
-  if (!(A > 0)) throw Error("Empty region: the two curves coincide.");
-
-  const part = V * ang / TAU, deg = Math.round(ang * 180 / PI);
-  const full = ang >= TAU - 1e-6;
-
-  setStageBadge(full ? "V = " + F(V) : "V (" + deg + "°) = " + F(part));
-  const isSingleCurve = cleanRevExpr(v(3), "0") === "0" || Number(cleanRevExpr(v(3), "0")) === 0;
-  let methodLabel = "";
-  if (!isY) {
-    if (X) methodLabel = isSingleCurve ? "Disk method: V = π ∫ [f(x)]² dx" : "Washer method: V = π ∫ (R² − r²) dx";
-    else methodLabel = "Shell method: V = 2π ∫ x (f − g) dx";
-  } else {
-    if (!X) methodLabel = isSingleCurve ? "Disk method: V = π ∫ [f(y)]² dy" : "Washer method: V = π ∫ (R² − r²) dy";
-    else methodLabel = "Shell method: V = 2π ∫ y (f − g) dy";
+  if (!(A > 0) || !activeRuns.length) {
+    throw Error(hasDepClip ? "Empty region: no points satisfy both the curves and the " + depVar + " limits." : "Empty region: the two curves coincide.");
   }
-  const regDesc = !isY
-    ? "<b>" + esc(v(1)) + " ≤ x ≤ " + esc(v(2)) + "</b>,  <b>" + esc(cleanRevExpr(v(3), "0")) + " ≤ y ≤ " + esc(cleanRevExpr(v(4))) + "</b>"
-    : "<b>" + esc(cleanRevExpr(v(3), "0")) + " ≤ x ≤ " + esc(cleanRevExpr(v(4))) + "</b>,  <b>" + esc(v(1)) + " ≤ y ≤ " + esc(v(2)) + "</b>";
-  $("out").innerHTML = "<div>Shaded region: " + regDesc + ", revolved about the <b>" + S.ax + "-axis</b></div><div>" + methodLabel + "</div><div>Volume (" + deg + "°) = <b>" + F(part) + "</b></div>" + (full ? "" : "<div>Volume (full 360°) = <b>" + F(V) + "</b></div>") + "<div class=\"dim\">" + (S.vw === "2" ? hint2D() : hint3D()) + "</div>";
-
-  if (S.vw === "2") {
-    gr2(a, b, g0, f0, xs, lo, hi, isY);
-    return;
-  }
-
-  const bm = Math.max(Math.abs(a), Math.abs(b));
-  const bx = !isY
-    ? (X ? [Math.min(0, a), Math.max(0, b), -R, R, -R, R] : [-bm, bm, -bm, bm, Math.min(0, ymin), Math.max(0, ymax)])
-    : (!X ? [-R, R, -R, R, Math.min(0, a), Math.max(0, b)] : [Math.min(0, ymin), Math.max(0, ymax), -bm, bm, -bm, bm]);
-  const cx = (bx[0] + bx[1]) / 2, cy = (bx[2] + bx[3]) / 2, cz = (bx[4] + bx[5]) / 2;
-  const diag = Math.hypot(bx[1] - bx[0], bx[3] - bx[2], bx[5] - bx[4]) || 1;
-  const k = 0.85 * Math.min(W, H) / diag * zoom3D;
-
-  const pr = (x, y, z) => {
-    x -= cx; y -= cy; z -= cz;
-    const x1 = x * cos(yaw) - y * sin(yaw);
-    const y1 = x * sin(yaw) + y * cos(yaw);
-    return [
-      W / 2 + x1 * k,
-      H / 2 - (z * cos(pit) + y1 * sin(pit)) * k,
-      y1 * cos(pit) - z * sin(pit)
-    ];
-  };
-
-  const pt3 = (u, r, t) => !isY
-    ? (X ? [u, r * sin(t), r * cos(t)] : [u * cos(t), u * sin(t), r])
-    : (!X ? [r * cos(t), r * sin(t), u] : [r, u * sin(t), u * cos(t)]);
-  const w = (u, r, t) => pr(...pt3(u, r, t));
-
-  const dark = isDark();
-  clear();
-
-  // Ground grid
-  {
-    const GE = Math.max(...bx.map(Math.abs)) * 1.1, rw = GE / 3;
-    const p10 = Math.pow(10, Math.floor(Math.log10(rw)));
-    const gs = [1, 2, 5, 10].map(m => m * p10).find(v => v >= rw) || 1;
-    const nn = Math.floor(GE / gs), ge = nn * gs;
-    g.save();
-    g.lineWidth = 1;
-    g.strokeStyle = dark ? "rgba(30, 41, 59, 0.35)" : "rgba(226, 232, 240, 0.5)";
-    g.beginPath();
-    for (let n = -nn; n <= nn; n++) {
-      const val = n * gs;
-      const P1 = pr(val, -ge, 0), P2 = pr(val, ge, 0), P3 = pr(-ge, val, 0), P4 = pr(ge, val, 0);
-      g.moveTo(P1[0], P1[1]); g.lineTo(P2[0], P2[1]);
-      g.moveTo(P3[0], P3[1]); g.lineTo(P4[0], P4[1]);
+    if (!axisIsIndependent && minActiveU < axC - 1e-9 && maxActiveU > axC + 1e-9) {
+      throw Error("For shell method about " + axisName + ", the region must lie on one side of " + axisVar + " = " + axcStr + ".");
     }
-    g.stroke();
-    g.restore();
-  }
 
-  // Central axis of revolution INSIDE solid (dashed line)
-  g.save();
-  g.strokeStyle = dark ? "rgba(148, 163, 184, 0.65)" : "rgba(100, 116, 139, 0.65)";
-  g.lineWidth = 1.6;
-  g.setLineDash([6, 5]);
-  if (!isY) {
-    if (X) {
-      const pA = pr(a, 0, 0), pB = pr(b, 0, 0);
-      g.beginPath(); g.moveTo(pA[0], pA[1]); g.lineTo(pB[0], pB[1]); g.stroke();
-    } else {
-      const pA = pr(0, 0, Math.min(0, ymin)), pB = pr(0, 0, Math.max(0, ymax));
-      g.beginPath(); g.moveTo(pA[0], pA[1]); g.lineTo(pB[0], pB[1]); g.stroke();
-    }
-  } else {
-    if (!X) {
-      const pA = pr(0, 0, a), pB = pr(0, 0, b);
-      g.beginPath(); g.moveTo(pA[0], pA[1]); g.lineTo(pB[0], pB[1]); g.stroke();
-    } else {
-      const pA = pr(Math.min(0, ymin), 0, 0), pB = pr(Math.max(0, ymax), 0, 0);
-      g.beginPath(); g.moveTo(pA[0], pA[1]); g.lineTo(pB[0], pB[1]); g.stroke();
-    }
-  }
-  g.setLineDash([]);
-  g.restore();
-
-  const reg = t => {
-    const ps = xs.map((x, i) => w(x, hi[i], t)).concat(xs.map((x, i) => w(x, lo[i], t)).reverse());
-    g.beginPath();
-    ps.forEach((p, i) => g[i ? "lineTo" : "moveTo"](p[0], p[1]));
-    g.closePath();
-  };
-
-  const isShaded = true;
-
-  if (ang < 1e-4) {
-    // 0° sweep angle: Show 2D cross-section on plane
-    g.save();
-    reg(0);
-    g.fillStyle = dark ? "rgba(249, 115, 22, 0.45)" : "rgba(228, 87, 46, 0.40)";
-    g.fill();
-    g.strokeStyle = dark ? "#fb923c" : "#e4572e";
-    g.lineWidth = 2.4;
-    g.stroke();
-
-    g.strokeStyle = dark ? "rgba(251, 146, 60, 0.35)" : "rgba(228, 87, 46, 0.3)";
-    g.lineWidth = 1;
-    g.beginPath();
-    for (let i = 0; i <= 20; i++) {
-      const x = a + (b - a) * i / 20;
-      const idx = Math.min(NX, Math.round(i * NX / 20));
-      const p1 = w(x, lo[idx], 0);
-      const p2 = w(x, hi[idx], 0);
-      g.moveTo(p1[0], p1[1]);
-      g.lineTo(p2[0], p2[1]);
-    }
-    g.stroke();
-
-    const mMid = w((a + b) / 2, (hi[Math.round(NX / 2)] + lo[Math.round(NX / 2)]) / 2, 0);
-    g.fillStyle = dark ? "#fdba74" : "#c2410c";
-    g.font = "bold 12px Inter, -apple-system, sans-serif";
-    g.fillText("Shaded Region R", mMid[0] + 8, mMid[1] - 8);
-    g.restore();
-  } else {
-    // ang >= 1e-4: Revolved 3D solid!
-    const quads = [];
-    const Nt = Math.max(12, Math.min(52, Math.round(52 * ang / TAU)));
-    const Nx = 36;
-    const V_hi = [], V_lo = [];
-
-    for (let i = 0; i <= Nx; i++) {
-      V_hi[i] = [];
-      V_lo[i] = [];
-      const x = a + (b - a) * i / Nx;
-      const idx = Math.min(NX, Math.round(i * NX / Nx));
-      const rH = hi[idx];
-      const rL = lo[idx];
-      for (let j = 0; j <= Nt; j++) {
-        const t = ang * j / Nt;
-        V_hi[i][j] = pt3(x, rH, t);
-        V_lo[i][j] = pt3(x, rL, t);
+    let ymin = 0, ymax = 0, R = 0;
+    for (const run of activeRuns) {
+      for (let i = 0; i < run.xs.length; i++) {
+        const l = run.lo[i], h = run.hi[i];
+        ymin = Math.min(ymin, l);
+        ymax = Math.max(ymax, h);
+        R = Math.max(R, Math.abs(l), Math.abs(h));
+        R = Math.max(R, Math.abs(l - axC), Math.abs(h - axC));
       }
     }
 
-    const addQuad = (p00, p10, p11, p01, type, baseHue, baseSat, baseLum, alpha, strokeCol = null) => {
-      const ux = p10[0] - p00[0], uy = p10[1] - p00[1], uz = p10[2] - p00[2];
-      const vx = p01[0] - p00[0], vy = p01[1] - p00[1], vz = p01[2] - p00[2];
-      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-      const nLen = Math.hypot(nx, ny, nz) || 1;
-      nx /= nLen; ny /= nLen; nz /= nLen;
-      const diff = Math.max(0.24, Math.min(1.0, 0.44 + 0.56 * Math.abs(0.38 * nx - 0.52 * ny + 0.77 * nz)));
-      const q00 = pr(...p00), q10 = pr(...p10), q11 = pr(...p11), q01 = pr(...p01);
-      const avgDepth = (q00[2] + q10[2] + q11[2] + q01[2]) / 4;
-      const lum = Math.round(dark ? baseLum * 0.88 + 24 * diff : baseLum + 18 * diff);
-      const fill = "hsla(" + baseHue + ", " + baseSat + "%, " + lum + "%, " + alpha + ")";
-      quads.push({ pts: [q00, q10, q11, q01], depth: avgDepth, fill, stroke: strokeCol, type });
+    const part = V * ang / TAU, deg = Math.round(ang * 180 / PI);
+    const full = ang >= TAU - 1e-6;
+
+    setStageBadge(full ? "V = " + F(V) : "V (" + deg + "°) = " + F(part));
+    const hasAnyHole = activeRuns.some(run => run.lo.some(r => Math.abs(r) > 1e-4));
+    const isSingleCurve = (cleanRevExpr(v(3), "0") === "0" || Number(cleanRevExpr(v(3), "0")) === 0) && !hasAnyHole;
+    const hasAnyHole = activeRuns.some(run => run.lo.some(r => Math.abs(r - axC) > 1e-4));
+    const isShifted = Math.abs(axC) >= 1e-12;
+    const isSingleCurve = !isShifted && (cleanRevExpr(v(3), "0") === "0" || Number(cleanRevExpr(v(3), "0")) === 0) && !hasAnyHole;
+    let methodLabel = "";
+    const axRadTxt = isShifted ? (varName + " − " + axcStr) : varName;
+    if (!isY) {
+      if (X) methodLabel = isSingleCurve ? "Disk method: V = π ∫ [f(x)]² dx" : "Washer method: V = π ∫ (R² − r²) dx";
+      else methodLabel = "Shell method: V = 2π ∫ x (f − g) dx";
+    else methodLabel = "Shell method: V = 2π ∫ |" + axRadTxt + "| (f − g) dx";
+    } else {
+      if (!X) methodLabel = isSingleCurve ? "Disk method: V = π ∫ [f(y)]² dy" : "Washer method: V = π ∫ (R² − r²) dy";
+      else methodLabel = "Shell method: V = 2π ∫ y (f − g) dy";
+    else methodLabel = "Shell method: V = 2π ∫ |" + axRadTxt + "| (f − g) dy";
+    }
+    const depClipDesc = hasDepClip
+      ? ",  <b>" + esc(hasDepLo ? depLoStr : "−∞") + " ≤ " + depVar + " ≤ " + esc(hasDepHi ? depHiStr : "∞") + "</b>"
+      : "";
+    const regDesc = !isY
+      ? "<b>" + esc(v(1)) + " ≤ x ≤ " + esc(v(2)) + "</b>,  <b>" + esc(cleanRevExpr(v(3), "0")) + " ≤ y ≤ " + esc(cleanRevExpr(v(4))) + "</b>" + depClipDesc
+      : "<b>" + esc(cleanRevExpr(v(3), "0")) + " ≤ x ≤ " + esc(cleanRevExpr(v(4))) + "</b>" + depClipDesc + ",  <b>" + esc(v(1)) + " ≤ y ≤ " + esc(v(2)) + "</b>";
+    $("out").innerHTML = "<div>Shaded region: " + regDesc + ", revolved about the <b>" + S.ax + "-axis</b></div><div>" + methodLabel + "</div><div>Volume (" + deg + "°) = <b>" + F(part) + "</b></div>" + (full ? "" : "<div>Volume (full 360°) = <b>" + F(V) + "</b></div>") + "<div class=\"dim\">" + (S.vw === "2" ? hint2D() : hint3D()) + "</div>";
+    $("out").innerHTML = "<div>Shaded region: " + regDesc + ", revolved about <b>" + esc(axisName) + "</b></div><div>" + methodLabel + "</div><div>Volume (" + deg + "°) = <b>" + F(part) + "</b></div>" + (full ? "" : "<div>Volume (full 360°) = <b>" + F(V) + "</b></div>") + "<div class=\"dim\">" + (S.vw === "2" ? hint2D() : hint3D()) + "</div>";
+
+    if (S.vw === "2") {
+      gr2(a, b, g0, f0, activeRuns, isY, depMeta);
+      gr2(a, b, g0, f0, activeRuns, isY, depMeta, axC, axisName);
+      return;
+    }
+
+    const uMin = activeRuns[0].a, uMax = activeRuns[activeRuns.length - 1].b;
+    const bm = Math.max(Math.abs(uMin), Math.abs(uMax));
+    const bm = Math.max(Math.abs(uMin - axC), Math.abs(uMax - axC));
+    const bx = !isY
+      ? (X ? [Math.min(0, uMin), Math.max(0, uMax), -R, R, -R, R] : [-bm, bm, -bm, bm, Math.min(0, ymin), Math.max(0, ymax)])
+      : (!X ? [-R, R, -R, R, Math.min(0, uMin), Math.max(0, uMax)] : [Math.min(0, ymin), Math.max(0, ymax), -bm, bm, -bm, bm]);
+    ?(X ? [Math.min(0, uMin), Math.max(0, uMax), -R, R, Math.min(0, axC - R), Math.max(0, axC + R)] : [Math.min(0, axC - bm), Math.max(0, axC + bm), -bm, bm, Math.min(0, ymin), Math.max(0, ymax)])
+    : (!X ? [Math.min(0, axC - R), Math.max(0, axC + R), -R, R, Math.min(0, uMin), Math.max(0, uMax)] : [Math.min(0, ymin), Math.max(0, ymax), -bm, bm, Math.min(0, axC - bm), Math.max(0, axC + bm)]);
+    const cx = (bx[0] + bx[1]) / 2, cy = (bx[2] + bx[3]) / 2, cz = (bx[4] + bx[5]) / 2;
+    const diag = Math.hypot(bx[1] - bx[0], bx[3] - bx[2], bx[5] - bx[4]) || 1;
+    const k = 0.85 * Math.min(W, H) / diag * zoom3D;
+
+    const pr = (x, y, z) => {
+      x -= cx; y -= cy; z -= cz;
+      const x1 = x * cos(yaw) - y * sin(yaw);
+      const y1 = x * sin(yaw) + y * cos(yaw);
+      return [
+        W / 2 + x1 * k,
+        H / 2 - (z * cos(pit) + y1 * sin(pit)) * k,
+        y1 * cos(pit) - z * sin(pit)
+      ];
     };
 
-    // Outer swept surface (translucent seafoam / mint glass like textbook)
-    for (let i = 0; i < Nx; i++) {
-      const hue = Math.round(168 + 12 * (i / Nx));
-      for (let j = 0; j < Nt; j++) {
-        addQuad(V_hi[i][j], V_hi[i + 1][j], V_hi[i + 1][j + 1], V_hi[i][j + 1],
-          'outer', hue, 62, dark ? 42 : 62, dark ? 0.42 : 0.35, null);
-      }
-    }
+    const pt3 = (u, r, t) => !isY
+      ? (X ? [u, r * sin(t), r * cos(t)] : [u * cos(t), u * sin(t), r])
+      : (!X ? [r * cos(t), r * sin(t), u] : [r, u * sin(t), u * cos(t)]);
+    ?(X ? [u, (r - axC) * sin(t), axC + (r - axC) * cos(t)] : [axC + (u - axC) * cos(t), (u - axC) * sin(t), r])
+    : (!X ? [axC + (r - axC) * cos(t), (r - axC) * sin(t), u] : [r, (u - axC) * sin(t), axC + (u - axC) * cos(t)]);
+    const w = (u, r, t) => pr(...pt3(u, r, t));
 
-    // Inner swept surface (washer hole)
-    const hasHole = lo.some(r => Math.abs(r) > 1e-4);
-    if (hasHole) {
-      for (let i = 0; i < Nx; i++) {
-        const idx = Math.min(NX, Math.round(i * NX / Nx));
-        if (Math.abs(lo[idx]) < 1e-5 && Math.abs(lo[Math.min(NX, idx + 1)]) < 1e-5) continue;
-        for (let j = 0; j < Nt; j++) {
-          addQuad(V_lo[i][j], V_lo[i + 1][j], V_lo[i + 1][j + 1], V_lo[i][j + 1],
-            'inner', 210, 65, 42, dark ? 0.70 : 0.60, null);
-        }
-      }
-    }
+    const dark = isDark();
+    clear();
 
-    // End cap at u = a
-    if (hi[0] - lo[0] > 1e-4) {
-      for (let j = 0; j < Nt; j++) {
-        addQuad(V_lo[0][j], V_hi[0][j], V_hi[0][j + 1], V_lo[0][j + 1],
-          'capA', 165, 50, dark ? 45 : 65, dark ? 0.48 : 0.40, null);
-      }
-    }
-
-    // End cap at u = b (translucent face, NO quad spokes)
-    if (hi[NX] - lo[NX] > 1e-4) {
-      for (let j = 0; j < Nt; j++) {
-        addQuad(V_lo[Nx][j], V_hi[Nx][j], V_hi[Nx][j + 1], V_lo[Nx][j + 1],
-          'capB', 165, 50, dark ? 45 : 65, dark ? 0.48 : 0.40, null);
-      }
-    }
-
-    // Representative Disk/Washer Slice (directly shown after revolution completes)
-    const showSlice = full;
-    const uSlice = a + (b - a) * 0.55;
-    const rSliceOuter = Math.max(f0(uSlice), g0(uSlice));
-    const rSliceInner = Math.min(f0(uSlice), g0(uSlice));
-    const Nsl = 36;
-    const sAng = full ? TAU : ang;
-    const SF_hi = [], SF_lo = [], SB_hi = [], SB_lo = [];
-
-    if (showSlice && rSliceOuter > 1e-4) {
-      const duS = Math.max(0.035 * (b - a), 0.08);
-      const uS1 = Math.max(a, uSlice - duS / 2);
-      const uS2 = Math.min(b, uSlice + duS / 2);
-      for (let j = 0; j <= Nsl; j++) {
-        const t = sAng * j / Nsl;
-        SF_hi[j] = pt3(uS2, rSliceOuter, t);
-        SF_lo[j] = pt3(uS2, rSliceInner, t);
-        SB_hi[j] = pt3(uS1, rSliceOuter, t);
-        SB_lo[j] = pt3(uS1, rSliceInner, t);
-      }
-      for (let j = 0; j < Nsl; j++) {
-        // Front face (translucent rose/salmon)
-        addQuad(SF_lo[j], SF_hi[j], SF_hi[j + 1], SF_lo[j + 1],
-          'sliceFront', 350, 84, dark ? 56 : 68, dark ? 0.65 : 0.52, null);
-        // Back face
-        addQuad(SB_lo[j + 1], SB_hi[j + 1], SB_hi[j], SB_lo[j],
-          'sliceBack', 350, 78, dark ? 48 : 64, dark ? 0.52 : 0.42, null);
-        // Outer rim
-        addQuad(SB_hi[j], SF_hi[j], SF_hi[j + 1], SB_hi[j + 1],
-          'sliceRim', 350, 88, dark ? 58 : 60, dark ? 0.75 : 0.62, null);
-        // Inner rim (washer)
-        if (rSliceInner > 1e-4) {
-          addQuad(SF_lo[j], SB_lo[j], SB_lo[j + 1], SF_lo[j + 1],
-            'sliceInner', 215, 60, dark ? 40 : 50, dark ? 0.65 : 0.55, null);
-        }
-      }
-    }
-
-    // Cross-section faces (partial sweep only)
-    if (!full) {
-      for (let i = 0; i < Nx; i++) {
-        addQuad(V_lo[i][0], V_lo[i + 1][0], V_hi[i + 1][0], V_hi[i][0],
-          'cross0', 24, 85, 50, dark ? 0.86 : 0.78, dark ? "rgba(249,115,22,0.4)" : "rgba(228,87,46,0.35)");
-        addQuad(V_lo[i][Nt], V_lo[i + 1][Nt], V_hi[i + 1][Nt], V_hi[i][Nt],
-          'crossAng', 24, 85, 50, dark ? 0.86 : 0.78, dark ? "rgba(249,115,22,0.4)" : "rgba(228,87,46,0.35)");
-      }
-    }
-
-    // Depth sort and render all quads
-    quads.sort((A, B) => B.depth - A.depth);
-    g.save();
-    for (const q of quads) {
+    // Ground grid
+    {
+      const GE = Math.max(...bx.map(Math.abs)) * 1.1, rw = GE / 3;
+      const p10 = Math.pow(10, Math.floor(Math.log10(rw || 1)));
+      const gs = [1, 2, 5, 10].map(m => m * p10).find(v => v >= rw) || 1;
+      const nn = Math.floor(GE / gs), ge = nn * gs;
+      g.save();
+      g.lineWidth = 1;
+      g.strokeStyle = dark ? "rgba(30, 41, 59, 0.35)" : "rgba(226, 232, 240, 0.5)";
       g.beginPath();
-      g.moveTo(q.pts[0][0], q.pts[0][1]);
-      g.lineTo(q.pts[1][0], q.pts[1][1]);
-      g.lineTo(q.pts[2][0], q.pts[2][1]);
-      g.lineTo(q.pts[3][0], q.pts[3][1]);
-      g.closePath();
-      g.fillStyle = q.fill;
-      g.fill();
+      for (let n = -nn; n <= nn; n++) {
+        const val = n * gs;
+        const P1 = pr(val, -ge, 0), P2 = pr(val, ge, 0), P3 = pr(-ge, val, 0), P4 = pr(ge, val, 0);
+        g.moveTo(P1[0], P1[1]); g.lineTo(P2[0], P2[1]);
+        g.moveTo(P3[0], P3[1]); g.lineTo(P4[0], P4[1]);
+      }
+      g.stroke();
+      g.restore();
+    }
+
+    // Central axis of revolution INSIDE solid (dashed line)
+    g.save();
+    g.strokeStyle = dark ? "rgba(148, 163, 184, 0.65)" : "rgba(100, 116, 139, 0.65)";
+    g.lineWidth = 1.6;
+    g.strokeStyle = isShifted ? (dark ? "#60a5fa" : "#2563eb") : (dark ? "rgba(148, 163, 184, 0.65)" : "rgba(100, 116, 139, 0.65)");
+    g.lineWidth = isShifted ? 2.1 : 1.6;
+    g.setLineDash([6, 5]);
+    let axLblPt = null;
+    if (!isY) {
+      if (X) {
+        const pA = pr(uMin, 0, 0), pB = pr(uMax, 0, 0);
+        const pA = pr(uMin, 0, axC), pB = pr(uMax, 0, axC);
+        g.beginPath(); g.moveTo(pA[0], pA[1]); g.lineTo(pB[0], pB[1]); g.stroke();
+        axLblPt = pB;
+      } else {
+        const pA = pr(0, 0, Math.min(0, ymin)), pB = pr(0, 0, Math.max(0, ymax));
+        const pA = pr(axC, 0, Math.min(0, ymin)), pB = pr(axC, 0, Math.max(0, ymax));
+        g.beginPath(); g.moveTo(pA[0], pA[1]); g.lineTo(pB[0], pB[1]); g.stroke();
+        axLblPt = pB;
+      }
+    } else {
+      if (!X) {
+        const pA = pr(0, 0, uMin), pB = pr(0, 0, uMax);
+        const pA = pr(axC, 0, uMin), pB = pr(axC, 0, uMax);
+        g.beginPath(); g.moveTo(pA[0], pA[1]); g.lineTo(pB[0], pB[1]); g.stroke();
+        axLblPt = pB;
+      } else {
+        const pA = pr(Math.min(0, ymin), 0, 0), pB = pr(Math.max(0, ymax), 0, 0);
+        const pA = pr(Math.min(0, ymin), 0, axC), pB = pr(Math.max(0, ymax), 0, axC);
+        g.beginPath(); g.moveTo(pA[0], pA[1]); g.lineTo(pB[0], pB[1]); g.stroke();
+        axLblPt = pB;
+      }
+    }
+    g.setLineDash([]);
+    if (isShifted && axLblPt) {
+      g.font = "600 12px ui-monospace, 'Cascadia Code', Menlo, Consolas, monospace";
+      g.fillStyle = dark ? "#93c5fd" : "#1d4ed8";
+      g.fillText(axisName, axLblPt[0] + 6, axLblPt[1] - 6);
     }
     g.restore();
 
-    // Outlines & Rims over the 3D solid
-    // 1. Slice front rim outline
-    if (showSlice && rSliceOuter > 1e-4 && SF_hi.length) {
-      g.save();
-      g.strokeStyle = dark ? "#f43f5e" : "#e11d48";
-      g.lineWidth = 2.2;
+    const mainRun = activeRuns.reduce((best, r) => (r.b - r.a > best.b - best.a ? r : best), activeRuns[0]);
+
+    const regRun = (run, t) => {
+      const ps = run.xs.map((x, i) => w(x, run.hi[i], t)).concat(run.xs.map((x, i) => w(x, run.lo[i], t)).reverse());
       g.beginPath();
-      for (let j = 0; j <= Nsl; j++) {
-        const p = pr(...SF_hi[j]);
-        g[j ? "lineTo" : "moveTo"](p[0], p[1]);
-      }
-      g.stroke();
-      if (rSliceInner > 1e-4) {
+      ps.forEach((p, i) => g[i ? "lineTo" : "moveTo"](p[0], p[1]));
+      g.closePath();
+    };
+
+    if (ang < 1e-4) {
+      // 0° sweep angle: Show 2D cross-section on plane
+      g.save();
+      for (const run of activeRuns) {
+        regRun(run, 0);
+        g.fillStyle = dark ? "rgba(249, 115, 22, 0.45)" : "rgba(228, 87, 46, 0.40)";
+        g.fill();
+        g.strokeStyle = dark ? "#fb923c" : "#e4572e";
+        g.lineWidth = 2.4;
+        g.stroke();
+
+        g.strokeStyle = dark ? "rgba(251, 146, 60, 0.35)" : "rgba(228, 87, 46, 0.3)";
+        g.lineWidth = 1;
         g.beginPath();
-        for (let j = 0; j <= Nsl; j++) {
-          const p = pr(...SF_lo[j]);
-          g[j ? "lineTo" : "moveTo"](p[0], p[1]);
+        const nh = Math.max(6, Math.round(20 * (run.b - run.a) / (b - a)));
+        const lastIdx = run.xs.length - 1;
+        for (let i = 0; i <= nh; i++) {
+          const idx = Math.min(lastIdx, Math.round(i * lastIdx / nh));
+          const p1 = w(run.xs[idx], run.lo[idx], 0);
+          const p2 = w(run.xs[idx], run.hi[idx], 0);
+          g.moveTo(p1[0], p1[1]);
+          g.lineTo(p2[0], p2[1]);
         }
         g.stroke();
       }
+
+      const midI = Math.round((mainRun.xs.length - 1) / 2);
+      const mMid = w(mainRun.xs[midI], (mainRun.hi[midI] + mainRun.lo[midI]) / 2, 0);
+      g.fillStyle = dark ? "#fdba74" : "#c2410c";
+      g.font = "bold 12px Inter, -apple-system, sans-serif";
+      g.fillText("Shaded Region R", mMid[0] + 8, mMid[1] - 8);
       g.restore();
-    }
+    } else {
+      // ang >= 1e-4: Revolved 3D solid!
+      const quads = [];
+      const Nt = Math.max(12, Math.min(52, Math.round(52 * ang / TAU)));
+      const runMeshes = [];
 
-    // 2. End cap rim outline at u = b
-    if (hi[NX] - lo[NX] > 1e-4) {
-      g.save();
-      g.strokeStyle = dark ? "#2dd4bf" : "#0f766e";
-      g.lineWidth = 2.2;
-      g.beginPath();
-      for (let j = 0; j <= Nt; j++) {
-        const p = pr(...V_hi[Nx][j]);
-        g[j ? "lineTo" : "moveTo"](p[0], p[1]);
-      }
-      g.stroke();
-      g.restore();
-    }
+      const addQuad = (p00, p10, p11, p01, type, baseHue, baseSat, baseLum, alpha, strokeCol = null) => {
+        const ux = p10[0] - p00[0], uy = p10[1] - p00[1], uz = p10[2] - p00[2];
+        const vx = p01[0] - p00[0], vy = p01[1] - p00[1], vz = p01[2] - p00[2];
+        let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const nLen = Math.hypot(nx, ny, nz) || 1;
+        nx /= nLen; ny /= nLen; nz /= nLen;
+        const diff = Math.max(0.24, Math.min(1.0, 0.44 + 0.56 * Math.abs(0.38 * nx - 0.52 * ny + 0.77 * nz)));
+        const q00 = pr(...p00), q10 = pr(...p10), q11 = pr(...p11), q01 = pr(...p01);
+        const avgDepth = (q00[2] + q10[2] + q11[2] + q01[2]) / 4;
+        const lum = Math.round(dark ? baseLum * 0.88 + 24 * diff : baseLum + 18 * diff);
+        const fill = "hsla(" + baseHue + ", " + baseSat + "%, " + lum + "%, " + alpha + ")";
+        quads.push({ pts: [q00, q10, q11, q01], depth: avgDepth, fill, stroke: strokeCol, type });
+      };
 
-    // 3. Generating profile curve at t = 0 (thick vibrant cyan)
-    g.save();
-    g.strokeStyle = dark ? "#38bdf8" : "#0284c7";
-    g.lineWidth = 3;
-    g.lineCap = "round";
-    g.beginPath();
-    for (let i = 0; i <= 80; i++) {
-      const u = a + (b - a) * i / 80;
-      const r = f0(u);
-      const p = w(u, r, 0);
-      g[i ? "lineTo" : "moveTo"](p[0], p[1]);
-    }
-    g.stroke();
-    g.restore();
+      for (const run of activeRuns) {
+        const Nx = Math.min(36, run.xs.length - 1);
+        const lastIdx = run.xs.length - 1;
+        const V_hi = [], V_lo = [], rLoArr = [], rHiArr = [];
 
-    // 4. Subtle bottom profile curve at t = PI (opposite side outline)
-    g.save();
-    g.strokeStyle = dark ? "rgba(45, 212, 191, 0.45)" : "rgba(15, 118, 110, 0.40)";
-    g.lineWidth = 1.8;
-    g.beginPath();
-    for (let i = 0; i <= 80; i++) {
-      const u = a + (b - a) * i / 80;
-      const r = f0(u);
-      const p = w(u, r, PI);
-      g[i ? "lineTo" : "moveTo"](p[0], p[1]);
-    }
-    g.stroke();
-    g.restore();
-
-    // Leader line helper
-    const drawLeader = (txt, tx, ty, targetX, targetY, col, font = "italic 13px 'Times New Roman', Cambria, Georgia, serif") => {
-      g.save();
-      g.font = font;
-      g.fillStyle = col;
-      g.strokeStyle = col;
-      g.lineWidth = 1.3;
-      const tw = g.measureText(txt).width;
-      let sx = tx, sy = ty;
-      if (targetX > tx + tw) { sx = tx + tw + 3; sy = ty - 4; }
-      else if (targetX < tx) { sx = tx - 3; sy = ty - 4; }
-      else { sx = tx + tw / 2; sy = targetY > ty ? ty + 2 : ty - 12; }
-      g.beginPath();
-      g.moveTo(sx, sy);
-      g.lineTo(targetX, targetY);
-      g.stroke();
-      g.fillText(txt, tx, ty);
-      g.restore();
-    };
-
-    // Textbook annotations
-    // A. Curve label
-    const uCv = a + 0.35 * (b - a);
-    const pCv = w(uCv, f0(uCv), 0);
-    drawLeader((!isY ? "y = " : "x = ") + cleanRevExpr(v(4)), pCv[0] - 50, pCv[1] - 25, pCv[0], pCv[1], dark ? "#38bdf8" : "#0284c7");
-
-    // B. Slice annotations
-    if (showSlice && rSliceOuter > 1e-4) {
-      const pCenter = !isY && X ? pr(uSlice, 0, 0) : isY && !X ? pr(0, 0, uSlice) : w(uSlice, 0, 0);
-      const pOuter = w(uSlice, rSliceOuter, 0);
-      const pInner = rSliceInner > 1e-4 ? w(uSlice, rSliceInner, 0) : null;
-      const purple = dark ? "#c084fc" : "#9333ea";
-
-      // Purple radius segment
-      g.save();
-      g.strokeStyle = purple;
-      g.lineWidth = 2.5;
-      g.beginPath();
-      g.moveTo(pInner ? pInner[0] : pCenter[0], pInner ? pInner[1] : pCenter[1]);
-      g.lineTo(pOuter[0], pOuter[1]);
-      g.stroke();
-
-      // Purple dots at ends
-      [pCenter, pOuter].forEach(p => {
-        g.fillStyle = purple;
-        g.strokeStyle = dark ? "#0f172a" : "#fff";
-        g.lineWidth = 1.5;
-        g.beginPath();
-        g.arc(p[0], p[1], 4.5, 0, TAU);
-        g.fill(); g.stroke();
-      });
-      g.restore();
-
-      // R(x) label with leader line
-      const midR = [(pCenter[0] + pOuter[0]) / 2, (pCenter[1] + pOuter[1]) / 2];
-      drawLeader("R(" + varName + ") = " + cleanRevExpr(v(4)), midR[0] + 35, midR[1] - 18, midR[0], midR[1], dark ? "#c084fc" : "#7c3aed");
-
-      // "Disk" or "Washer" label with leader line
-      const tDiskFace = !isY && X ? 5 * PI / 6 : PI / 3;
-      const pDiskFace = w(uSlice, rSliceOuter * 0.6, tDiskFace);
-      drawLeader(rSliceInner > 1e-4 ? "Washer" : "Disk", pDiskFace[0] - 55, pDiskFace[1] + 30, pDiskFace[0], pDiskFace[1], dark ? "#fb7185" : "#be123c", "bold 12px Inter, sans-serif");
-
-      // Axis position mark (x or y)
-      g.save();
-      g.font = "italic 13px 'Times New Roman', Cambria, Georgia, serif";
-      g.fillStyle = dark ? "#e2e8f0" : "#1e293b";
-      g.textAlign = "center";
-      g.textBaseline = "top";
-      if (!isY && X) g.fillText(varName, pCenter[0], pCenter[1] + 6);
-      else g.fillText(varName, pCenter[0] - 14, pCenter[1] - 4);
-      g.restore();
-    }
-
-    // C. End cap red line & label b
-    const pEndA = !isY && X ? pr(b, 0, 0) : isY && !X ? pr(0, 0, b) : w(b, 0, 0);
-    const pEndT = w(b, f0(b), 0);
-    g.save();
-    g.strokeStyle = dark ? "#fb7185" : "#dc2626";
-    g.lineWidth = 2.2;
-    g.beginPath();
-    g.moveTo(pEndA[0], pEndA[1]);
-    g.lineTo(pEndT[0], pEndT[1]);
-    g.stroke();
-
-    g.font = "italic 13px 'Times New Roman', Cambria, Georgia, serif";
-    g.fillStyle = dark ? "#e2e8f0" : "#1e293b";
-    g.textAlign = "center";
-    g.textBaseline = "top";
-    if (!isY && X) g.fillText(v(2), pEndA[0], pEndA[1] + 6);
-    else g.fillText(v(2), pEndA[0] - 14, pEndA[1] - 4);
-    g.restore();
-  }
-
-  // Coordinate axes with arrows
-  g.save();
-  g.lineWidth = 1.4;
-  g.strokeStyle = dark ? "#94a3b8" : "#475569";
-  g.fillStyle = dark ? "#cbd5e1" : "#1e293b";
-  const E_x = Math.max(Math.abs(bx[1]), Math.abs(bx[0])) * 1.25 + 0.5;
-  const E_z = Math.max(Math.abs(bx[5]), Math.abs(bx[4])) * 1.25 + 0.5;
-
-  const arrH = (s, e, lbl) => {
-    const dx = e[0] - s[0], dy = e[1] - s[1], ln = Math.hypot(dx, dy) || 1;
-    const nx = dx / ln, ny = dy / ln;
-    g.beginPath(); g.moveTo(s[0], s[1]); g.lineTo(e[0], e[1]); g.stroke();
-    g.beginPath(); g.moveTo(e[0], e[1]);
-    g.lineTo(e[0] - nx * 9 + ny * 4, e[1] - ny * 9 - nx * 4);
-    g.lineTo(e[0] - nx * 9 - ny * 4, e[1] - ny * 9 + nx * 4);
-    g.closePath(); g.fill();
-    if (lbl) {
-      g.font = "italic bold 15px 'Times New Roman', Cambria, Georgia, serif";
-      g.fillText(lbl, e[0] + nx * 12, e[1] + ny * 12 + 4);
-    }
-  };
-
-  const o0 = pr(0, 0, 0);
-
-  // Negative axis stems
-  g.save();
-  g.strokeStyle = dark ? "rgba(148, 163, 184, 0.4)" : "rgba(100, 116, 139, 0.35)";
-  const pNegX = pr(-E_x * 0.15, 0, 0);
-  g.beginPath(); g.moveTo(pNegX[0], pNegX[1]); g.lineTo(o0[0], o0[1]); g.stroke();
-  const pNegZ = pr(0, 0, -E_z * 0.15);
-  g.beginPath(); g.moveTo(pNegZ[0], pNegZ[1]); g.lineTo(o0[0], o0[1]); g.stroke();
-  g.restore();
-
-  // Positive X-axis (horizontal)
-  if (!isY && X) {
-    arrH(pr(b, 0, 0), pr(E_x, 0, 0), "x");
-  } else {
-    arrH(o0, pr(E_x, 0, 0), "x");
-  }
-
-  // Positive Z-axis (vertical y-axis in standard 2D notation)
-  if (isY && !X) {
-    arrH(pr(0, 0, b), pr(0, 0, E_z), "y");
-  } else {
-    arrH(o0, pr(0, 0, E_z), "y");
-  }
-  g.restore();
-
-  // Origin "0" label
-  g.save();
-  g.font = "italic 13px 'Times New Roman', Cambria, Georgia, serif";
-  g.fillStyle = dark ? "#cbd5e1" : "#334155";
-  g.textAlign = "right";
-  g.textBaseline = "top";
-  g.fillText("0", o0[0] - 6, o0[1] + 4);
-  g.restore();
-}
-function gr2(a, b, gl, fu, xs, lo, hi, isY = false) {
-  const N = 200;
-  let r0 = 0, r1 = 0;
-  if (!xs || !lo || !hi) {
-    xs = []; lo = []; hi = [];
-    for (let i = 0; i <= N; i++) {
-      const u = a + (b - a) * i / N;
-      const fv = fu(u), gv = gl(u);
-      xs.push(u);
-      lo.push(Math.min(fv, gv));
-      hi.push(Math.max(fv, gv));
-    }
-  }
-  lo.forEach(r => { if (isFinite(r)) r0 = Math.min(r0, r); });
-  hi.forEach(r => { if (isFinite(r)) r1 = Math.max(r1, r); });
-
-  const u0 = Math.min(0, a), u1 = Math.max(0, b);
-  const x0 = !isY ? u0 : r0, x1 = !isY ? u1 : r1;
-  const y0 = !isY ? r0 : u0, y1 = !isY ? r1 : u1;
-  const p = .2 * Math.max(x1 - x0, y1 - y0, 1);
-  const X0 = x0 - p, X1 = x1 + p, Y0 = y0 - p, Y1 = y1 + p;
-  const key = [a, b, r0, r1, S.ax, isY ? "y" : "x"].join();
-  if (V.k2 !== key) {
-    V.k2 = key;
-    const q = win(X0, X1, Y0, Y1);
-    V.s = q.X(1) - q.X(0);
-    V.cx = (X0 + X1) / 2;
-    V.cy = (Y0 + Y1) / 2;
-  }
-  const sv = V.s;
-  const T = { X: x => W / 2 + (x - V.cx) * sv, Y: y => H / 2 - (y - V.cy) * sv };
-  const VX0 = V.cx - W / 2 / sv, VX1 = V.cx + W / 2 / sv;
-  const VY0 = V.cy - H / 2 / sv, VY1 = V.cy + H / 2 / sv;
-
-  const dark = isDark();
-  clear();
-  gridV(T, VX0, VX1, VY0, VY1);
-
-  const pt2 = (u, r) => !isY ? [T.X(u), T.Y(r)] : [T.X(r), T.Y(u)];
-
-  // Guide curves
-  g.save();
-  g.strokeStyle = dark ? "#64748b" : "#6b7f90";
-  g.lineWidth = 1.5;
-  g.setLineDash([6, 4]);
-  [gl, fu].forEach(f => {
-    g.beginPath();
-    let on = 0;
-    const uSpan0 = !isY ? X0 : Y0, uSpan1 = !isY ? X1 : Y1;
-    for (let i = 0; i <= 300; i++) {
-      const u = uSpan0 + (uSpan1 - uSpan0) * i / 300, r = f(u);
-      if (!isFinite(r)) { on = 0; continue; }
-      const p = pt2(u, r);
-      g[on ? "lineTo" : "moveTo"](p[0], p[1]);
-      on = 1;
-    }
-    g.stroke();
-  });
-  g.restore();
-
-  // Revolved reflection copy across axis
-  {
-    const mx = S.ax === "x";
-    const ref = (x, y) => mx ? [T.X(x), T.Y(-y)] : [T.X(-x), T.Y(y)];
-    const ptRef = (u, r) => !isY ? ref(u, r) : ref(r, u);
-
-    g.beginPath();
-    for (let i = 0; i < xs.length; i++) {
-      const q = ptRef(xs[i], hi[i]);
-      g[i ? "lineTo" : "moveTo"](q[0], q[1]);
-    }
-    for (let i = xs.length - 1; i >= 0; i--) {
-      const q = ptRef(xs[i], lo[i]);
-      g.lineTo(q[0], q[1]);
-    }
-    g.closePath();
-    g.fillStyle = dark ? "rgba(20, 184, 166, 0.28)" : "rgba(15, 118, 110, 0.25)";
-    g.fill();
-    g.strokeStyle = dark ? "#2dd4bf" : "#0f766e";
-    g.lineWidth = 2;
-    g.stroke();
-
-    // Strips connecting original region to revolved copy
-    g.save();
-    g.strokeStyle = dark ? "rgba(45, 212, 191, 0.35)" : "rgba(15, 118, 110, 0.35)";
-    g.lineWidth = 1;
-    g.beginPath();
-    for (let i = 0; i < xs.length; i += 3) {
-      const u = xs[i], rHi = hi[i], rLo = lo[i];
-      if (!isFinite(rHi) || !isFinite(rLo)) continue;
-      const A1 = ptRef(u, rHi), A2 = ptRef(u, rLo);
-      const B1 = pt2(u, rHi), B2 = pt2(u, rLo);
-      g.moveTo(A1[0], A1[1]); g.lineTo(A2[0], A2[1]);
-      g.moveTo(B1[0], B1[1]); g.lineTo(B2[0], B2[1]);
-    }
-    g.stroke();
-    g.restore();
-
-    const m0 = ptRef(b, hi[hi.length - 1]);
-    g.fillStyle = dark ? "#2dd4bf" : "#0f766e";
-    g.font = "bold 12px Inter, sans-serif";
-    g.fillText("Revolved copy", m0[0] + 6, m0[1] + 16);
-  }
-
-  // Original shaded region R
-  g.beginPath();
-  for (let i = 0; i < xs.length; i++) {
-    const p = pt2(xs[i], hi[i]);
-    g[i ? "lineTo" : "moveTo"](p[0], p[1]);
-  }
-  for (let i = xs.length - 1; i >= 0; i--) {
-    const p = pt2(xs[i], lo[i]);
-    g.lineTo(p[0], p[1]);
-  }
-  g.closePath();
-  g.fillStyle = dark ? "rgba(249, 115, 22, 0.40)" : "rgba(228, 87, 46, 0.35)";
-  g.fill();
-  g.strokeStyle = dark ? "#fb923c" : "#e4572e";
-  g.lineWidth = 2.5;
-  g.stroke();
-
-  // Axis of revolution
-  g.save();
-  g.strokeStyle = dark ? "#60a5fa" : "#2563eb";
-  g.lineWidth = 3;
-  g.setLineDash([10, 5]);
-  g.beginPath();
-  if (S.ax === "x") {
-    g.moveTo(T.X(X0), T.Y(0)); g.lineTo(T.X(X1), T.Y(0));
-  } else {
-    g.moveTo(T.X(0), T.Y(Y0)); g.lineTo(T.X(0), T.Y(Y1));
-  }
-  g.stroke();
-  g.restore();
-
-  g.fillStyle = dark ? "#93c5fd" : "#1d4ed8";
-  g.font = "bold 12px Inter, sans-serif";
-  if (S.ax === "x") {
-    g.fillText("axis of revolution (x-axis)", T.X(X0) + 8, T.Y(0) - 8);
-  } else {
-    g.fillText("axis of revolution (y-axis)", T.X(0) + 8, T.Y(Y1) + 16);
-  }
-
-  // Corner boundary points
-  const ptsToMark = [];
-  [a, b].forEach(u => {
-    [fu(u), gl(u)].forEach(r => {
-      if (isFinite(r)) ptsToMark.push(!isY ? [u, r] : [r, u]);
-    });
-  });
-  markPts(T, ptsToMark);
-}
-const panel = $("ctl");
-const PAL = ["#2563eb", "#e11d48", "#059669", "#7c3aed", "#d97706", "#0284c7"], V = { cx: 2, cy: 3, s: 30 }, PT = new Map;
-function resetV() { V.cx = 2; V.cy = 3; V.s = Math.min(W, H) / 14 }
-
-function getDefinedVars() {
-  const vars = {};
-  if (!S.sliderMeta) S.sliderMeta = {};
-  S.eq.forEach(src => {
-    const m = src.match(/^\s*([a-zA-Z])\s*=\s*(-?\d*\.?\d+(?:e[+-]?\d+)?)\s*$/i);
-    if (m) {
-      const v = m[1].toLowerCase();
-      if (v !== "x" && v !== "y") {
-        vars[v] = parseFloat(m[2]);
-        if (!S.sliderMeta[v]) {
-          S.sliderMeta[v] = { min: -10, max: 10, step: 0.1, playing: false, dir: 1, loop: "bounce", val: vars[v] };
-        } else {
-          S.sliderMeta[v].val = vars[v];
+        for (let i = 0; i <= Nx; i++) {
+          V_hi[i] = [];
+          V_lo[i] = [];
+          const idx = Math.min(lastIdx, Math.round(i * lastIdx / Nx));
+          const u = run.xs[idx], rH = run.hi[idx], rL = run.lo[idx];
+          rLoArr.push(rL);
+          rHiArr.push(rH);
+          for (let j = 0; j <= Nt; j++) {
+            const t = ang * j / Nt;
+            V_hi[i][j] = pt3(u, rH, t);
+            V_lo[i][j] = pt3(u, rL, t);
+          }
         }
-      }
-    }
-  });
-  return vars;
-}
+        runMeshes.push({ run, Nx, V_hi, V_lo, rLoArr, rHiArr });
 
-function getUndefinedParams(src, definedVars) {
-  if (!src || /^\s*(∬|∫|int\b)/i.test(src)) return [];
-  if (/^\s*[a-zA-Z]\s*=\s*-?\d*\.?\d+\s*$/.test(src)) return [];
-  const clean = String(src).toLowerCase().replace(/π/g, "pi").replace(/\s+/g, "");
-  const tokens = clean.match(/\d+\.?\d*|\.\d+|[a-z]+|./g) || [];
-  const found = new Set();
-  tokens.forEach(w => {
-    if (/^[a-z]+$/.test(w) && !FN.includes(w) && w !== "pi" && w !== "tau" && w !== "phi" && w !== "e") {
-      for (const ch of w) {
-        if (ch !== "x" && ch !== "y") {
-          if (!definedVars.hasOwnProperty(ch)) {
-            found.add(ch);
+        // Outer swept surface (translucent seafoam / mint glass like textbook)
+        for (let i = 0; i < Nx; i++) {
+          const hue = Math.round(168 + 12 * (i / Nx));
+          for (let j = 0; j < Nt; j++) {
+            addQuad(V_hi[i][j], V_hi[i + 1][j], V_hi[i + 1][j + 1], V_hi[i][j + 1],
+              'outer', hue, 62, dark ? 42 : 62, dark ? 0.42 : 0.35, null);
+          }
+        }
+
+        // Inner swept surface (washer hole)
+        const hasHole = rLoArr.some(r => Math.abs(r) > 1e-4);
+        const hasHole = rLoArr.some(r => Math.abs(r - axC) > 1e-4);
+        if (hasHole) {
+          for (let i = 0; i < Nx; i++) {
+            if (Math.abs(rLoArr[i]) < 1e-5 && Math.abs(rLoArr[i + 1]) < 1e-5) continue;
+            if (Math.abs(rLoArr[i] - axC) < 1e-5 && Math.abs(rLoArr[i + 1] - axC) < 1e-5) continue;
+            for (let j = 0; j < Nt; j++) {
+              addQuad(V_lo[i][j], V_lo[i + 1][j], V_lo[i + 1][j + 1], V_lo[i][j + 1],
+                'inner', 210, 65, 42, dark ? 0.70 : 0.60, null);
+            }
+          }
+        }
+
+        // End cap at run.a
+        if (rHiArr[0] - rLoArr[0] > 1e-4) {
+          for (let j = 0; j < Nt; j++) {
+            addQuad(V_lo[0][j], V_hi[0][j], V_hi[0][j + 1], V_lo[0][j + 1],
+              'capA', 165, 50, dark ? 45 : 65, dark ? 0.48 : 0.40, null);
+          }
+        }
+
+        // End cap at run.b (translucent face, NO quad spokes)
+        if (rHiArr[Nx] - rLoArr[Nx] > 1e-4) {
+          for (let j = 0; j < Nt; j++) {
+            addQuad(V_lo[Nx][j], V_hi[Nx][j], V_hi[Nx][j + 1], V_lo[Nx][j + 1],
+              'capB', 165, 50, dark ? 45 : 65, dark ? 0.48 : 0.40, null);
+          }
+        }
+
+        // Cross-section faces (partial sweep only)
+        if (!full) {
+          for (let i = 0; i < Nx; i++) {
+            addQuad(V_lo[i][0], V_lo[i + 1][0], V_hi[i + 1][0], V_hi[i][0],
+              'cross0', 24, 85, 50, dark ? 0.86 : 0.78, dark ? "rgba(249,115,22,0.4)" : "rgba(228,87,46,0.35)");
+            addQuad(V_lo[i][Nt], V_lo[i + 1][Nt], V_hi[i + 1][Nt], V_hi[i][Nt],
+              'crossAng', 24, 85, 50, dark ? 0.86 : 0.78, dark ? "rgba(249,115,22,0.4)" : "rgba(228,87,46,0.35)");
           }
         }
       }
-    }
-  });
-  return Array.from(found);
-}
 
-let sliderAnimId = null;
-function cancelSliderAnim() {
-  if (sliderAnimId) {
-    cancelAnimationFrame(sliderAnimId);
-    sliderAnimId = null;
-  }
-}
+      // Representative Disk/Washer Slice (directly shown after revolution completes)
+      const uSlice = mainRun.a + (mainRun.b - mainRun.a) * 0.55;
+      const cSlice = evalAt(uSlice);
+      const rSliceOuter = cSlice.h;
+      const rSliceInner = cSlice.l;
+      const showSlice = full && cSlice.active && (Math.abs(rSliceOuter) > 1e-4 || Math.abs(rSliceInner) > 1e-4);
+      const showSlice = full && cSlice.active && (Math.abs(rSliceOuter - axC) > 1e-4 || Math.abs(rSliceInner - axC) > 1e-4);
+      const Nsl = 36;
+      const sAng = full ? TAU : ang;
+      const SF_hi = [], SF_lo = [], SB_hi = [], SB_lo = [];
 
-function tickSliders() {
-  let anyPlaying = false;
-  for (const [vName, meta] of Object.entries(S.sliderMeta || {})) {
-    if (!meta.playing) continue;
-    anyPlaying = true;
-    const span = (meta.max - meta.min) || 1;
-    const step = span / 240 * (meta.dir || 1);
-    let next = meta.val + step;
-    if (next >= meta.max) {
-      if (meta.loop === "loop") {
-        next = meta.min;
-      } else {
-        next = meta.max;
-        meta.dir = -1;
-      }
-    } else if (next <= meta.min) {
-      if (meta.loop === "loop") {
-        next = meta.min;
-      } else {
-        next = meta.min;
-        meta.dir = 1;
-      }
-    }
-    meta.val = +Number(next).toFixed(3);
+      if (showSlice) {
+        const duS = Math.max(0.035 * (mainRun.b - mainRun.a), 0.08);
+        const uS1 = Math.max(mainRun.a, uSlice - duS / 2);
+        const uS2 = Math.min(mainRun.b, uSlice + duS / 2);
+        for (let j = 0; j <= Nsl; j++) {
+          const t = sAng * j / Nsl;
+          SF_hi[j] = pt3(uS2, rSliceOuter, t);
+          SF_lo[j] = pt3(uS2, rSliceInner, t);
+          SB_hi[j] = pt3(uS1, rSliceOuter, t);
+          SB_lo[j] = pt3(uS1, rSliceInner, t);
+        }
+        for (let j = 0; j < Nsl; j++) {
+          // Front face (translucent rose/salmon)
+          addQuad(SF_lo[j], SF_hi[j], SF_hi[j + 1], SF_lo[j + 1],
+            'sliceFront', 350, 84, dark ? 56 : 68, dark ? 0.65 : 0.52, null);
+          // Back face
+          addQuad(SB_lo[j + 1], SB_hi[j + 1], SB_hi[j], SB_lo[j],
+            'sliceBack', 350, 78, dark ? 48 : 64, dark ? 0.52 : 0.42, null);
+          // Outer rim
+          addQuad(SB_hi[j], SF_hi[j], SF_hi[j + 1], SB_hi[j + 1],
+            'sliceRim', 350, 88, dark ? 58 : 60, dark ? 0.75 : 0.62, null);
+          // Inner rim (washer)
+          if (Math.abs(rSliceInner) > 1e-4) {
+            if (Math.abs(rSliceInner - axC) > 1e-4) {
+              addQuad(SF_lo[j], SB_lo[j], SB_lo[j + 1], SF_lo[j + 1],
+                'sliceInner', 215, 60, dark ? 40 : 50, dark ? 0.65 : 0.55, null);
+            }
+          }
+        }
 
-    const eqIdx = S.eq.findIndex(e => new RegExp(`^\\s*${vName}\\s*=`, "i").test(e));
-    if (eqIdx !== -1) {
-      S.eq[eqIdx] = `${vName} = ${meta.val}`;
-      const input = panel.querySelector(`.slider-num-val[data-var="${vName}"]`);
-      if (input && document.activeElement !== input) input.value = meta.val;
-      const track = panel.querySelector(`.graph-slider-range[data-var="${vName}"]`);
-      if (track) track.value = meta.val;
-    }
-  }
-  if (anyPlaying) {
-    try { drawGr(); } catch (_) { }
-    sliderAnimId = requestAnimationFrame(tickSliders);
-  } else {
-    sliderAnimId = null;
-  }
-}
+        // Depth sort and render all quads
+        quads.sort((A, B) => B.depth - A.depth);
+        g.save();
+        for (const q of quads) {
+          g.beginPath();
+          g.moveTo(q.pts[0][0], q.pts[0][1]);
+          g.lineTo(q.pts[1][0], q.pts[1][1]);
+          g.lineTo(q.pts[2][0], q.pts[2][1]);
+          g.lineTo(q.pts[3][0], q.pts[3][1]);
+          g.closePath();
+          g.fillStyle = q.fill;
+          g.fill();
+        }
+        g.restore();
 
-function eqRows() {
-  const definedVars = getDefinedVars();
-  let colorIdx = 0;
-  $("eqs").innerHTML = S.eq.map((q, i) => {
-    const isSlider = /^\s*([a-zA-Z])\s*=\s*(-?\d*\.?\d+(?:e[+-]?\d+)?)\s*$/i.exec(q);
-    if (isSlider && isSlider[1].toLowerCase() !== "x" && isSlider[1].toLowerCase() !== "y") {
-      const vName = isSlider[1].toLowerCase();
-      const val = parseFloat(isSlider[2]);
-      if (!S.sliderMeta[vName]) {
-        S.sliderMeta[vName] = { min: -10, max: 10, step: 0.1, playing: false, dir: 1, loop: "bounce", val };
-      } else {
-        S.sliderMeta[vName].val = val;
-      }
-      const meta = S.sliderMeta[vName];
-      return `<div class="graph-card graph-slider-card" data-i="${i}" data-var="${vName}">
+        // Outlines & Rims over the 3D solid
+        // 1. Slice front rim outline
+        if (showSlice && SF_hi.length) {
+          g.save();
+          g.strokeStyle = dark ? "#f43f5e" : "#e11d48";
+          g.lineWidth = 2.2;
+          g.beginPath();
+          for (let j = 0; j <= Nsl; j++) {
+            const p = pr(...SF_hi[j]);
+            g[j ? "lineTo" : "moveTo"](p[0], p[1]);
+          }
+          g.stroke();
+          if (Math.abs(rSliceInner) > 1e-4) {
+            if (Math.abs(rSliceInner - axC) > 1e-4) {
+              g.beginPath();
+              for (let j = 0; j <= Nsl; j++) {
+                const p = pr(...SF_lo[j]);
+                g[j ? "lineTo" : "moveTo"](p[0], p[1]);
+              }
+              g.stroke();
+            }
+            g.restore();
+          }
+
+          // 2. End cap rim outlines & generating profiles for every active run
+          for (const m of runMeshes) {
+            const { run, Nx, V_hi, rLoArr, rHiArr } = m;
+            if (rHiArr[Nx] - rLoArr[Nx] > 1e-4) {
+              g.save();
+              g.strokeStyle = dark ? "#2dd4bf" : "#0f766e";
+              g.lineWidth = 2.2;
+              g.beginPath();
+              for (let j = 0; j <= Nt; j++) {
+                const p = pr(...V_hi[Nx][j]);
+                g[j ? "lineTo" : "moveTo"](p[0], p[1]);
+              }
+              g.stroke();
+              g.restore();
+            }
+
+            // 3. Generating profile curve at t = 0 (thick vibrant cyan)
+            g.save();
+            g.strokeStyle = dark ? "#38bdf8" : "#0284c7";
+            g.lineWidth = 3;
+            g.lineCap = "round";
+            g.beginPath();
+            for (let i = 0; i < run.xs.length; i++) {
+              const p = w(run.xs[i], run.hi[i], 0);
+              g[i ? "lineTo" : "moveTo"](p[0], p[1]);
+            }
+            g.stroke();
+            if (run.lo.some(r => Math.abs(r) > 1e-4)) {
+              if (run.lo.some(r => Math.abs(r - axC) > 1e-4)) {
+                g.lineWidth = 1.8;
+                g.strokeStyle = dark ? "rgba(56, 189, 248, 0.72)" : "rgba(2, 132, 199, 0.72)";
+                g.beginPath();
+                for (let i = 0; i < run.xs.length; i++) {
+                  const p = w(run.xs[i], run.lo[i], 0);
+                  g[i ? "lineTo" : "moveTo"](p[0], p[1]);
+                }
+                g.stroke();
+              }
+              g.restore();
+
+              // 4. Subtle bottom profile curve at t = PI (opposite side outline)
+              g.save();
+              g.strokeStyle = dark ? "rgba(45, 212, 191, 0.45)" : "rgba(15, 118, 110, 0.40)";
+              g.lineWidth = 1.8;
+              g.beginPath();
+              for (let i = 0; i < run.xs.length; i++) {
+                const p = w(run.xs[i], run.hi[i], PI);
+                g[i ? "lineTo" : "moveTo"](p[0], p[1]);
+              }
+              g.stroke();
+              g.restore();
+            }
+
+            // Leader line helper
+            const drawLeader = (txt, tx, ty, targetX, targetY, col, font = "italic 13px 'Times New Roman', Cambria, Georgia, serif") => {
+              g.save();
+              g.font = font;
+              g.fillStyle = col;
+              g.strokeStyle = col;
+              g.lineWidth = 1.3;
+              const tw = g.measureText(txt).width;
+              let sx = tx, sy = ty;
+              if (targetX > tx + tw) { sx = tx + tw + 3; sy = ty - 4; }
+              else if (targetX < tx) { sx = tx - 3; sy = ty - 4; }
+              else { sx = tx + tw / 2; sy = targetY > ty ? ty + 2 : ty - 12; }
+              g.beginPath();
+              g.moveTo(sx, sy);
+              g.lineTo(targetX, targetY);
+              g.stroke();
+              g.fillText(txt, tx, ty);
+              g.restore();
+            };
+
+            // Textbook annotations
+            // A. Curve label
+            const uCv = mainRun.a + 0.35 * (mainRun.b - mainRun.a);
+            const cCv = evalAt(uCv);
+            const pCv = w(uCv, cCv.h, 0);
+            const isCvClipped = hasDepHi && cCv.dU < cCv.rawU - 1e-9;
+            drawLeader((!isY ? "y = " : "x = ") + (isCvClipped ? depHiStr : cleanRevExpr(v(4))), pCv[0] - 50, pCv[1] - 25, pCv[0], pCv[1], dark ? "#38bdf8" : "#0284c7");
+
+            // B. Slice annotations
+            if (showSlice) {
+              const pCenter = !isY && X ? pr(uSlice, 0, 0) : isY && !X ? pr(0, 0, uSlice) : w(uSlice, 0, 0);
+              const pCenter = !isY && X ? pr(uSlice, 0, axC) : isY && !X ? pr(axC, 0, uSlice) : w(uSlice, axC, 0);
+              const pOuter = w(uSlice, rSliceOuter, 0);
+              const pInner = Math.abs(rSliceInner) > 1e-4 ? w(uSlice, rSliceInner, 0) : null;
+              const pInner = Math.abs(rSliceInner - axC) > 1e-4 ? w(uSlice, rSliceInner, 0) : null;
+              const purple = dark ? "#c084fc" : "#9333ea";
+
+              // Purple radius segment
+              g.save();
+              g.strokeStyle = purple;
+              g.lineWidth = 2.5;
+              g.beginPath();
+              g.moveTo(pInner ? pInner[0] : pCenter[0], pInner ? pInner[1] : pCenter[1]);
+              g.lineTo(pOuter[0], pOuter[1]);
+              g.stroke();
+
+              // Purple dots at ends
+              [pCenter, pOuter].forEach(p => {
+                g.fillStyle = purple;
+                g.strokeStyle = dark ? "#0f172a" : "#fff";
+                g.lineWidth = 1.5;
+                g.beginPath();
+                g.arc(p[0], p[1], 4.5, 0, TAU);
+                g.fill(); g.stroke();
+              });
+              g.restore();
+
+              // R(x) label with leader line
+              const midR = [(pCenter[0] + pOuter[0]) / 2, (pCenter[1] + pOuter[1]) / 2];
+              const isOuterClipped = hasDepHi && cSlice.dU < cSlice.rawU - 1e-9;
+              drawLeader("R(" + varName + ") = " + (isOuterClipped ? depHiStr : cleanRevExpr(v(4))), midR[0] + 35, midR[1] - 18, midR[0], midR[1], dark ? "#c084fc" : "#7c3aed");
+              const rValExpr = isOuterClipped ? depHiStr : cleanRevExpr(v(4));
+              const rLabelTxt = isShifted ? "R(" + varName + ") = " + F(Math.abs(rSliceOuter - axC)) : "R(" + varName + ") = " + rValExpr;
+              drawLeader(rLabelTxt, midR[0] + 35, midR[1] - 18, midR[0], midR[1], dark ? "#c084fc" : "#7c3aed");
+
+              // "Disk" or "Washer" label with leader line
+              const tDiskFace = !isY && X ? 5 * PI / 6 : PI / 3;
+              const pDiskFace = w(uSlice, rSliceOuter * 0.6, tDiskFace);
+              drawLeader(Math.abs(rSliceInner) > 1e-4 ? "Washer" : "Disk", pDiskFace[0] - 55, pDiskFace[1] + 30, pDiskFace[0], pDiskFace[1], dark ? "#fb7185" : "#be123c", "bold 12px Inter, sans-serif");
+              const pDiskFace = w(uSlice, axC + (rSliceOuter - axC) * 0.6, tDiskFace);
+              drawLeader(Math.abs(rSliceInner - axC) > 1e-4 ? "Washer" : "Disk", pDiskFace[0] - 55, pDiskFace[1] + 30, pDiskFace[0], pDiskFace[1], dark ? "#fb7185" : "#be123c", "bold 12px Inter, sans-serif");
+
+              // Axis position mark (x or y)
+              g.save();
+              g.font = "italic 13px 'Times New Roman', Cambria, Georgia, serif";
+              g.fillStyle = dark ? "#e2e8f0" : "#1e293b";
+              g.textAlign = "center";
+              g.textBaseline = "top";
+              if (!isY && X) g.fillText(varName, pCenter[0], pCenter[1] + 6);
+              else g.fillText(varName, pCenter[0] - 14, pCenter[1] - 4);
+              g.restore();
+            }
+
+            // C. End cap red line & label b
+            const cEnd = evalAt(mainRun.b);
+            const pEndA = !isY && X ? pr(mainRun.b, 0, 0) : isY && !X ? pr(0, 0, mainRun.b) : w(mainRun.b, 0, 0);
+            const pEndA = !isY && X ? pr(mainRun.b, 0, axC) : isY && !X ? pr(axC, 0, mainRun.b) : w(mainRun.b, axC, 0);
+            const pEndT = w(mainRun.b, cEnd.h, 0);
+            g.save();
+            g.strokeStyle = dark ? "#fb7185" : "#dc2626";
+            g.lineWidth = 2.2;
+            g.beginPath();
+            g.moveTo(pEndA[0], pEndA[1]);
+            g.lineTo(pEndT[0], pEndT[1]);
+            g.stroke();
+
+            g.font = "italic 13px 'Times New Roman', Cambria, Georgia, serif";
+            g.fillStyle = dark ? "#e2e8f0" : "#1e293b";
+            g.textAlign = "center";
+            g.textBaseline = "top";
+            const endLbl = hasDepClip && Math.abs(mainRun.b - b) > 1e-6 ? F(mainRun.b) : v(2);
+            if (!isY && X) g.fillText(endLbl, pEndA[0], pEndA[1] + 6);
+            else g.fillText(endLbl, pEndA[0] - 14, pEndA[1] - 4);
+            g.restore();
+          }
+
+          // Coordinate axes with arrows
+          g.save();
+          g.lineWidth = 1.4;
+          g.strokeStyle = dark ? "#94a3b8" : "#475569";
+          g.fillStyle = dark ? "#cbd5e1" : "#1e293b";
+          const E_x = Math.max(Math.abs(bx[1]), Math.abs(bx[0])) * 1.25 + 0.5;
+          const E_z = Math.max(Math.abs(bx[5]), Math.abs(bx[4])) * 1.25 + 0.5;
+
+          const arrH = (s, e, lbl) => {
+            const dx = e[0] - s[0], dy = e[1] - s[1], ln = Math.hypot(dx, dy) || 1;
+            const nx = dx / ln, ny = dy / ln;
+            g.beginPath(); g.moveTo(s[0], s[1]); g.lineTo(e[0], e[1]); g.stroke();
+            g.beginPath(); g.moveTo(e[0], e[1]);
+            g.lineTo(e[0] - nx * 9 + ny * 4, e[1] - ny * 9 - nx * 4);
+            g.lineTo(e[0] - nx * 9 - ny * 4, e[1] - ny * 9 + nx * 4);
+            g.closePath(); g.fill();
+            if (lbl) {
+              g.font = "italic bold 15px 'Times New Roman', Cambria, Georgia, serif";
+              g.fillText(lbl, e[0] + nx * 12, e[1] + ny * 12 + 4);
+            }
+          };
+
+          const o0 = pr(0, 0, 0);
+
+          // Negative axis stems
+          g.save();
+          g.strokeStyle = dark ? "rgba(148, 163, 184, 0.4)" : "rgba(100, 116, 139, 0.35)";
+          const pNegX = pr(-E_x * 0.15, 0, 0);
+          g.beginPath(); g.moveTo(pNegX[0], pNegX[1]); g.lineTo(o0[0], o0[1]); g.stroke();
+          const pNegZ = pr(0, 0, -E_z * 0.15);
+          g.beginPath(); g.moveTo(pNegZ[0], pNegZ[1]); g.lineTo(o0[0], o0[1]); g.stroke();
+          g.restore();
+
+          // Positive X-axis (horizontal)
+          if (!isY && X) {
+            if (!isY && X && !isShifted) {
+              arrH(pr(uMax, 0, 0), pr(E_x, 0, 0), "x");
+            } else {
+              arrH(o0, pr(E_x, 0, 0), "x");
+            }
+
+            // Positive Z-axis (vertical y-axis in standard 2D notation)
+            if (isY && !X) {
+              if (isY && !X && !isShifted) {
+                arrH(pr(0, 0, uMax), pr(0, 0, E_z), "y");
+              } else {
+                arrH(o0, pr(0, 0, E_z), "y");
+              }
+              g.restore();
+
+              // Origin "0" label
+              g.save();
+              g.font = "italic 13px 'Times New Roman', Cambria, Georgia, serif";
+              g.fillStyle = dark ? "#cbd5e1" : "#334155";
+              g.textAlign = "right";
+              g.textBaseline = "top";
+              g.fillText("0", o0[0] - 6, o0[1] + 4);
+              g.restore();
+            }
+            function gr2(a, b, gl, fu, activeRuns, isY = false, depMeta = {}) {
+              function gr2(a, b, gl, fu, activeRuns, isY = false, depMeta = {}, axC = 0, axisName = "") {
+                const { hasDepLo = false, hasDepHi = false, depLo, depHi, depLoStr = "", depHiStr = "", depVar = isY ? "x" : "y" } = depMeta;
+                const mx = S.ax === "x";
+                let r0 = 0, r1 = 0;
+                for (const run of activeRuns) {
+                  run.lo.forEach(r => { if (isFinite(r)) r0 = Math.min(r0, r); });
+                  run.hi.forEach(r => { if (isFinite(r)) r1 = Math.max(r1, r); });
+                }
+
+                const u0 = Math.min(0, a), u1 = Math.max(0, b);
+                const x0 = !isY ? u0 : r0, x1 = !isY ? u1 : r1;
+                const y0 = !isY ? r0 : u0, y1 = !isY ? r1 : u1;
+                let x0 = !isY ? u0 : r0, x1 = !isY ? u1 : r1;
+                let y0 = !isY ? r0 : u0, y1 = !isY ? r1 : u1;
+                if (mx) {
+                  y0 = Math.min(y0, axC, 2 * axC - y1);
+                  y1 = Math.max(y1, axC, 2 * axC - y0);
+                } else {
+                  x0 = Math.min(x0, axC, 2 * axC - x1);
+                  x1 = Math.max(x1, axC, 2 * axC - x0);
+                }
+                const p = .2 * Math.max(x1 - x0, y1 - y0, 1);
+                const X0 = x0 - p, X1 = x1 + p, Y0 = y0 - p, Y1 = y1 + p;
+                const key = [a, b, r0, r1, S.ax, isY ? "y" : "x", depLoStr, depHiStr].join();
+                const key = [a, b, r0, r1, S.ax, axC, isY ? "y" : "x", depLoStr, depHiStr].join();
+                if (V.k2 !== key) {
+                  V.k2 = key;
+                  const q = win(X0, X1, Y0, Y1);
+                  V.s = q.X(1) - q.X(0);
+                  V.cx = (X0 + X1) / 2;
+                  V.cy = (Y0 + Y1) / 2;
+                }
+                const sv = V.s;
+                const T = { X: x => W / 2 + (x - V.cx) * sv, Y: y => H / 2 - (y - V.cy) * sv };
+                const VX0 = V.cx - W / 2 / sv, VX1 = V.cx + W / 2 / sv;
+                const VY0 = V.cy - H / 2 / sv, VY1 = V.cy + H / 2 / sv;
+
+                const dark = isDark();
+                clear();
+                gridV(T, VX0, VX1, VY0, VY1);
+
+                const pt2 = (u, r) => !isY ? [T.X(u), T.Y(r)] : [T.X(r), T.Y(u)];
+
+                // Guide curves
+                g.save();
+                g.strokeStyle = dark ? "#64748b" : "#6b7f90";
+                g.lineWidth = 1.5;
+                g.setLineDash([6, 4]);
+                [gl, fu].forEach(f => {
+                  g.beginPath();
+                  let on = 0;
+                  const uSpan0 = !isY ? VX0 : VY0, uSpan1 = !isY ? VX1 : VY1;
+                  for (let i = 0; i <= 300; i++) {
+                    const u = uSpan0 + (uSpan1 - uSpan0) * i / 300, r = f(u);
+                    if (!isFinite(r)) { on = 0; continue; }
+                    const p2 = pt2(u, r);
+                    g[on ? "lineTo" : "moveTo"](p2[0], p2[1]);
+                    on = 1;
+                  }
+                  g.stroke();
+                });
+                g.restore();
+
+                // Optional secondary limit boundary lines/curves
+                if (hasDepLo || hasDepHi) {
+                  const uSpan0 = !isY ? VX0 : VY0, uSpan1 = !isY ? VX1 : VY1;
+                  g.save();
+                  g.strokeStyle = dark ? "rgba(251, 113, 133, 0.78)" : "rgba(225, 29, 72, 0.72)";
+                  g.fillStyle = dark ? "#fda4af" : "#be123c";
+                  g.lineWidth = 1.6;
+                  g.setLineDash([5, 5]);
+                  g.font = "600 11.5px ui-monospace, 'Cascadia Code', Menlo, Consolas, monospace";
+                  const drawLimit = (onFlag, fn, str, isHi) => {
+                    if (!onFlag || !fn) return;
+                    g.beginPath();
+                    let on = 0, labelPt = null;
+                    for (let i = 0; i <= 200; i++) {
+                      const u = uSpan0 + (uSpan1 - uSpan0) * i / 200, r = fn(u);
+                      if (!isFinite(r)) { on = 0; continue; }
+                      const q = pt2(u, r);
+                      g[on ? "lineTo" : "moveTo"](q[0], q[1]);
+                      on = 1;
+                      if (i === 170) labelPt = q;
+                    }
+                    g.stroke();
+                    if (labelPt) {
+                      const lbl = depVar + " = " + str;
+                      if (!isY) g.fillText(lbl, Math.min(W - 64, Math.max(8, labelPt[0] - 28)), labelPt[1] + (isHi ? -6 : 14));
+                      else g.fillText(lbl, Math.min(W - 64, Math.max(8, labelPt[0] + (isHi ? 6 : -44))), Math.min(H - 8, Math.max(14, labelPt[1])));
+                    }
+                  };
+                  drawLimit(hasDepLo, depLo, depLoStr, false);
+                  drawLimit(hasDepHi, depHi, depHiStr, true);
+                  g.restore();
+                }
+
+                // Revolved reflection copy across axis
+                {
+                  const mx = S.ax === "x";
+                  const ref = (x, y) => mx ? [T.X(x), T.Y(-y)] : [T.X(-x), T.Y(y)];
+                  const ref = (x, y) => mx ? [T.X(x), T.Y(2 * axC - y)] : [T.X(2 * axC - x), T.Y(y)];
+                  const ptRef = (u, r) => !isY ? ref(u, r) : ref(r, u);
+
+                  for (const run of activeRuns) {
+                    const { xs, lo, hi } = run;
+                    g.beginPath();
+                    for (let i = 0; i < xs.length; i++) {
+                      const q = ptRef(xs[i], hi[i]);
+                      g[i ? "lineTo" : "moveTo"](q[0], q[1]);
+                    }
+                    for (let i = xs.length - 1; i >= 0; i--) {
+                      const q = ptRef(xs[i], lo[i]);
+                      g.lineTo(q[0], q[1]);
+                    }
+                    g.closePath();
+                    g.fillStyle = dark ? "rgba(20, 184, 166, 0.28)" : "rgba(15, 118, 110, 0.25)";
+                    g.fill();
+                    g.strokeStyle = dark ? "#2dd4bf" : "#0f766e";
+                    g.lineWidth = 2;
+                    g.stroke();
+
+                    // Strips connecting original region to revolved copy
+                    g.save();
+                    g.strokeStyle = dark ? "rgba(45, 212, 191, 0.35)" : "rgba(15, 118, 110, 0.35)";
+                    g.lineWidth = 1;
+                    g.beginPath();
+                    for (let i = 0; i < xs.length; i += 3) {
+                      const u = xs[i], rHi = hi[i], rLo = lo[i];
+                      if (!isFinite(rHi) || !isFinite(rLo)) continue;
+                      const A1 = ptRef(u, rHi), A2 = ptRef(u, rLo);
+                      const B1 = pt2(u, rHi), B2 = pt2(u, rLo);
+                      g.moveTo(A1[0], A1[1]); g.lineTo(A2[0], A2[1]);
+                      g.moveTo(B1[0], B1[1]); g.lineTo(B2[0], B2[1]);
+                    }
+                    g.stroke();
+                    g.restore();
+                  }
+
+                  const lastRun = activeRuns[activeRuns.length - 1];
+                  const m0 = ptRef(lastRun.b, lastRun.hi[lastRun.hi.length - 1]);
+                  g.fillStyle = dark ? "#2dd4bf" : "#0f766e";
+                  g.font = "bold 12px Inter, sans-serif";
+                  g.fillText("Revolved copy", m0[0] + 6, m0[1] + 16);
+                }
+
+                // Original shaded region R
+                for (const run of activeRuns) {
+                  const { xs, lo, hi } = run;
+                  g.beginPath();
+                  for (let i = 0; i < xs.length; i++) {
+                    const p2 = pt2(xs[i], hi[i]);
+                    g[i ? "lineTo" : "moveTo"](p2[0], p2[1]);
+                  }
+                  for (let i = xs.length - 1; i >= 0; i--) {
+                    const p2 = pt2(xs[i], lo[i]);
+                    g.lineTo(p2[0], p2[1]);
+                  }
+                  g.closePath();
+                  g.fillStyle = dark ? "rgba(249, 115, 22, 0.40)" : "rgba(228, 87, 46, 0.35)";
+                  g.fill();
+                  g.strokeStyle = dark ? "#fb923c" : "#e4572e";
+                  g.lineWidth = 2.5;
+                  g.stroke();
+                }
+
+                // Axis of revolution
+                g.save();
+                g.strokeStyle = dark ? "#60a5fa" : "#2563eb";
+                g.lineWidth = 3;
+                g.setLineDash([10, 5]);
+                g.beginPath();
+                if (S.ax === "x") {
+                  g.moveTo(T.X(VX0), T.Y(0)); g.lineTo(T.X(VX1), T.Y(0));
+                  g.moveTo(T.X(VX0), T.Y(axC)); g.lineTo(T.X(VX1), T.Y(axC));
+                } else {
+                  g.moveTo(T.X(0), T.Y(VY0)); g.lineTo(T.X(0), T.Y(VY1));
+                  g.moveTo(T.X(axC), T.Y(VY0)); g.lineTo(T.X(axC), T.Y(VY1));
+                }
+                g.stroke();
+                g.restore();
+
+                g.fillStyle = dark ? "#93c5fd" : "#1d4ed8";
+                g.font = "bold 12px Inter, sans-serif";
+                const axTxt = axisName || (S.ax === "x" ? "x-axis" : "y-axis");
+                if (S.ax === "x") {
+                  g.fillText("axis of revolution (x-axis)", T.X(X0) + 8, T.Y(0) - 8);
+                  g.fillText("axis of revolution (" + axTxt + ")", T.X(X0) + 8, T.Y(axC) - 8);
+                } else {
+                  g.fillText("axis of revolution (y-axis)", T.X(0) + 8, T.Y(Y1) + 16);
+                  g.fillText("axis of revolution (" + axTxt + ")", T.X(axC) + 8, T.Y(Y1) + 16);
+                }
+
+                // Corner boundary points
+                const ptsToMark = [];
+                for (const run of activeRuns) {
+                  const lastIdx = run.xs.length - 1;
+                  [[run.xs[0], run.lo[0]], [run.xs[0], run.hi[0]], [run.xs[lastIdx], run.lo[lastIdx]], [run.xs[lastIdx], run.hi[lastIdx]]].forEach(([u, r]) => {
+                    if (isFinite(u) && isFinite(r)) ptsToMark.push(!isY ? [u, r] : [r, u]);
+                  });
+                }
+                markPts(T, ptsToMark);
+              }
+              const panel = $("ctl");
+              const PAL = ["#2563eb", "#e11d48", "#059669", "#7c3aed", "#d97706", "#0284c7"], V = { cx: 2, cy: 3, s: 30 }, PT = new Map;
+              function resetV() { V.cx = 2; V.cy = 3; V.s = Math.min(W, H) / 14 }
+
+              function getDefinedVars() {
+                const vars = {};
+                if (!S.sliderMeta) S.sliderMeta = {};
+                S.eq.forEach(src => {
+                  const m = src.match(/^\s*([a-zA-Z])\s*=\s*(-?\d*\.?\d+(?:e[+-]?\d+)?)\s*$/i);
+                  if (m) {
+                    const v = m[1].toLowerCase();
+                    if (v !== "x" && v !== "y") {
+                      vars[v] = parseFloat(m[2]);
+                      if (!S.sliderMeta[v]) {
+                        S.sliderMeta[v] = { min: -10, max: 10, step: 0.1, playing: false, dir: 1, loop: "bounce", val: vars[v] };
+                      } else {
+                        S.sliderMeta[v].val = vars[v];
+                      }
+                    }
+                  }
+                });
+                return vars;
+              }
+
+              function getUndefinedParams(src, definedVars) {
+                if (!src || /^\s*(∬|∫|int\b)/i.test(src)) return [];
+                if (/^\s*[a-zA-Z]\s*=\s*-?\d*\.?\d+\s*$/.test(src)) return [];
+                const clean = String(src).toLowerCase().replace(/π/g, "pi").replace(/\s+/g, "");
+                const tokens = clean.match(/\d+\.?\d*|\.\d+|[a-z]+|./g) || [];
+                const found = new Set();
+                tokens.forEach(w => {
+                  if (/^[a-z]+$/.test(w) && !FN.includes(w) && w !== "pi" && w !== "tau" && w !== "phi" && w !== "e") {
+                    for (const ch of w) {
+                      if (ch !== "x" && ch !== "y") {
+                        if (!definedVars.hasOwnProperty(ch)) {
+                          found.add(ch);
+                        }
+                      }
+                    }
+                  }
+                });
+                return Array.from(found);
+              }
+
+              let sliderAnimId = null;
+              function cancelSliderAnim() {
+                if (sliderAnimId) {
+                  cancelAnimationFrame(sliderAnimId);
+                  sliderAnimId = null;
+                }
+              }
+
+              function tickSliders() {
+                let anyPlaying = false;
+                for (const [vName, meta] of Object.entries(S.sliderMeta || {})) {
+                  if (!meta.playing) continue;
+                  anyPlaying = true;
+                  const span = (meta.max - meta.min) || 1;
+                  const step = span / 240 * (meta.dir || 1);
+                  let next = meta.val + step;
+                  if (next >= meta.max) {
+                    if (meta.loop === "loop") {
+                      next = meta.min;
+                    } else {
+                      next = meta.max;
+                      meta.dir = -1;
+                    }
+                  } else if (next <= meta.min) {
+                    if (meta.loop === "loop") {
+                      next = meta.min;
+                    } else {
+                      next = meta.min;
+                      meta.dir = 1;
+                    }
+                  }
+                  meta.val = +Number(next).toFixed(3);
+
+                  const eqIdx = S.eq.findIndex(e => new RegExp(`^\\s*${vName}\\s*=`, "i").test(e));
+                  if (eqIdx !== -1) {
+                    S.eq[eqIdx] = `${vName} = ${meta.val}`;
+                    const input = panel.querySelector(`.slider-num-val[data-var="${vName}"]`);
+                    if (input && document.activeElement !== input) input.value = meta.val;
+                    const track = panel.querySelector(`.graph-slider-range[data-var="${vName}"]`);
+                    if (track) track.value = meta.val;
+                  }
+                }
+                if (anyPlaying) {
+                  try { drawGr(); } catch (_) { }
+                  sliderAnimId = requestAnimationFrame(tickSliders);
+                } else {
+                  sliderAnimId = null;
+                }
+              }
+
+              function eqRows() {
+                const definedVars = getDefinedVars();
+                let colorIdx = 0;
+                $("eqs").innerHTML = S.eq.map((q, i) => {
+                  const isSlider = /^\s*([a-zA-Z])\s*=\s*(-?\d*\.?\d+(?:e[+-]?\d+)?)\s*$/i.exec(q);
+                  if (isSlider && isSlider[1].toLowerCase() !== "x" && isSlider[1].toLowerCase() !== "y") {
+                    const vName = isSlider[1].toLowerCase();
+                    const val = parseFloat(isSlider[2]);
+                    if (!S.sliderMeta[vName]) {
+                      S.sliderMeta[vName] = { min: -10, max: 10, step: 0.1, playing: false, dir: 1, loop: "bounce", val };
+                    } else {
+                      S.sliderMeta[vName].val = val;
+                    }
+                    const meta = S.sliderMeta[vName];
+                    return `<div class="graph-card graph-slider-card" data-i="${i}" data-var="${vName}">
         <div class="graph-row-main">
           <span class="graph-row-idx">${i + 1}</span>
           <button type="button" class="slider-play-btn ${meta.playing ? "playing" : ""}" data-var="${vName}" data-i="${i}" title="${meta.playing ? "Pause animation" : "Play animation"}" aria-label="Play or pause slider ${vName}">
@@ -2101,28 +2339,28 @@ function eqRows() {
           <input type="number" class="slider-bound-input slider-max" data-var="${vName}" value="${meta.max}" title="Slider maximum" aria-label="Maximum value for ${vName}">
         </div>
       </div>`;
-    }
+                  }
 
-    const unparams = getUndefinedParams(q, definedVars);
-    const col = PAL[i % PAL.length];
-    const isHidden = !!(S.hiddenEq && S.hiddenEq[i]);
+                  const unparams = getUndefinedParams(q, definedVars);
+                  const col = PAL[i % PAL.length];
+                  const isHidden = !!(S.hiddenEq && S.hiddenEq[i]);
 
-    let evalBadge = "";
-    if (unparams.length === 0 && q.trim()) {
-      try {
-        const rObj = rel(q, definedVars);
-        if (rObj && rObj.evalConst !== null && rObj.evalConst !== undefined) {
-          evalBadge = `<span class="graph-eval-badge" title="Calculated value">= ${rObj.evalConst}</span>`;
-        }
-      } catch (_) { }
-    }
+                  let evalBadge = "";
+                  if (unparams.length === 0 && q.trim()) {
+                    try {
+                      const rObj = rel(q, definedVars);
+                      if (rObj && rObj.evalConst !== null && rObj.evalConst !== undefined) {
+                        evalBadge = `<span class="graph-eval-badge" title="Calculated value">= ${rObj.evalConst}</span>`;
+                      }
+                    } catch (_) { }
+                  }
 
-    return `<div class="graph-card graph-eq-card ${unparams.length > 0 ? "has-warning" : ""} ${isHidden ? "is-hidden" : ""}" data-i="${i}">
+                  return `<div class="graph-card graph-eq-card ${unparams.length > 0 ? "has-warning" : ""} ${isHidden ? "is-hidden" : ""}" data-i="${i}">
       <div class="graph-row-main">
         <span class="graph-row-idx">${i + 1}</span>
         ${unparams.length > 0
-        ? `<span class="graph-icon-badge warning" title="Undefined parameters: ${unparams.join(", ")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></span>`
-        : `<button type="button" class="graph-icon-badge curve ${isHidden ? "hidden-curve" : ""}" data-i="${i}" style="${isHidden ? `border:2.5px solid ${col};background:transparent;` : `background:${col};`}" title="${isHidden ? "Click to show graph" : "Click to hide graph"}" aria-label="${isHidden ? "Show" : "Hide"} graph for equation ${i + 1}">
+                      ? `<span class="graph-icon-badge warning" title="Undefined parameters: ${unparams.join(", ")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></span>`
+                      : `<button type="button" class="graph-icon-badge curve ${isHidden ? "hidden-curve" : ""}" data-i="${i}" style="${isHidden ? `border:2.5px solid ${col};background:transparent;` : `background:${col};`}" title="${isHidden ? "Click to show graph" : "Click to hide graph"}" aria-label="${isHidden ? "Show" : "Hide"} graph for equation ${i + 1}">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="${isHidden ? col : "#ffffff"}" stroke-width="2.8" stroke-linecap="round" style="${isHidden ? "opacity:0.45;" : ""}"><path d="M4 14c3-6 5-6 8 0s5 6 8 0"/></svg>
             </button>`}
         <input class="eq graph-eq-input" id="e${i}" data-i="${i}" value="${esc(q).replace(/"/g, "&quot;")}" inputmode="none" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="e.g. y = mx + b" aria-label="Equation ${i + 1}">
@@ -2135,927 +2373,936 @@ function eqRows() {
         ${unparams.length > 1 ? `<button type="button" class="btn-add-slider-all" data-vars="${unparams.join(",")}">all</button>` : ""}
       </div>` : ""}
     </div>`;
-  }).join("");
-}
-
-const eqNow = () => {
-  panel.querySelectorAll(".graph-eq-input, .eq").forEach(inp => {
-    const i = +inp.dataset.i;
-    if (!isNaN(i) && i < S.eq.length) S.eq[i] = inp.value;
-  });
-  return S.eq;
-};
-
-function rel(src, definedVars = {}) {
-  let t = String(src).replace(/≤/g, "<=").replace(/≥/g, ">=").trim(); if (!t) return null;
-  for (let n = 0; n < 5 && /\|/.test(t); n++) t = t.replace(/\|([^|]*)\|/g, "abs($1)");
-  const m = t.match(/<=|>=|<|>|=/); let l = "y", r = t, op = "="; if (m) { op = m[0]; l = t.slice(0, m.index); r = t.slice(m.index + op.length) }
-  if (!l.trim() || !r.trim()) return null;
-  if (l.trim().toLowerCase() === r.trim().toLowerCase()) return null;
-
-  const vKeys = Object.keys(definedVars);
-  const allVars = ["x", "y", ...vKeys];
-  const vVals = vKeys.map(k => definedVars[k]);
-
-  const f = mk(l + "-(" + r + ")", allVars);
-  const sr = r.toLowerCase().replace(/sinh|cosh|tanh|csch|sech|coth|asin|acos|atan|asinh|acosh|atanh|sec|csc|cot|asec|acsc|acot|exp|sqrt|cbrt|abs|sign|floor|ceil|round|log|ln|mean|avg|min|max|mod/g, "");
-  const lt = l.trim().toLowerCase(); let ex = null, gg = null;
-  if (op === "=" && lt === "y" && !/y/.test(sr)) {
-    ex = "y";
-    const gFn = mk(r, allVars);
-    gg = u => gFn(u, 0, ...vVals);
-  } else if (op === "=" && lt === "x" && !/x/.test(sr)) {
-    ex = "x";
-    const gFn = mk(r, allVars);
-    gg = u => gFn(0, u, ...vVals);
-  }
-
-  let evalConst = null;
-  try {
-    const rParams = getUndefinedParams(r, definedVars);
-    const hasX = /\bx\b/.test(r.toLowerCase());
-    const hasY = /\by\b/.test(r.toLowerCase());
-    if (!hasX && !hasY && rParams.length === 0) {
-      const cFn = mk(r, allVars);
-      const cv = cFn(0, 0, ...vVals);
-      if (isFinite(cv)) evalConst = +Number(cv).toFixed(4);
-    }
-  } catch (_) { }
-
-  return { f: (x, y) => f(x, y, ...vVals), op, ex, g: gg, evalConst };
-}
-
-function drawGr() {
-  eqNow(); const { cx, cy, s } = V, X = p => (p - W / 2) / s + cx, Y = p => cy - (p - H / 2) / s, PX = x => W / 2 + (x - cx) * s, PY = y => H / 2 - (y - cy) * s;
-  clear();
-  const raw = 60 / s, p10 = Math.pow(10, Math.floor(Math.log10(raw))), st = [1, 2, 5, 10].map(m => m * p10).find(v => v >= raw), z = st / 1e3;
-  g.save(); g.lineWidth = 1; g.font = "11px Inter,sans-serif";
-  for (let v = Math.ceil(X(0) / st) * st; v <= X(W); v += st) { const p = Math.round(PX(v)) + .5, ax = Math.abs(v) < z; g.strokeStyle = ax ? "#16293b" : "#e3eaef"; g.beginPath(); g.moveTo(p, 0); g.lineTo(p, H); g.stroke(); if (!ax) { g.fillStyle = "#5d7285"; g.fillText(+v.toPrecision(6), p + 3, Math.min(H - 4, Math.max(12, PY(0) + 13))) } }
-  for (let v = Math.ceil(Y(H) / st) * st; v <= Y(0); v += st) { const p = Math.round(PY(v)) + .5, ax = Math.abs(v) < z; g.strokeStyle = ax ? "#16293b" : "#e3eaef"; g.beginPath(); g.moveTo(0, p); g.lineTo(W, p); g.stroke(); if (!ax) { g.fillStyle = "#5d7285"; g.fillText(+v.toPrecision(6), Math.min(W - 30, Math.max(4, PX(0) + 5)), p - 3) } }
-  g.restore();
-
-  const definedVars = getDefinedVars();
-  const vKeys = Object.keys(definedVars), allVarsX = ["x", ...vKeys], vValsX = vKeys.map(k => definedVars[k]);
-  const allVarsXY = ["x", "y", ...vKeys];
-
-  const h = W < 520 ? 4 : 3, nx = Math.ceil(W / h), ny = Math.ceil(H / h), N = nx + 1, out = [], EY = [], IR = [], SI = [], CURVES = [];
-  S.eq.forEach((src, k) => {
-    if (!src.trim()) return;
-    const isSlider = /^\s*([a-zA-Z])\s*=\s*(-?\d*\.?\d+(?:e[+-]?\d+)?)\s*$/i.exec(src);
-    if (isSlider && isSlider[1].toLowerCase() !== "x" && isSlider[1].toLowerCase() !== "y") {
-      out.push(`<div><b>Slider:</b> <i>${isSlider[1].toLowerCase()}</i> = ${isSlider[2]}</div>`);
-      return;
-    }
-    const col = PAL[k % PAL.length];
-    const isHidden = !!(S.hiddenEq && S.hiddenEq[k]);
-    if (isHidden) {
-      out.push(`<div style="opacity:0.45;color:var(--muted);"><span style="color:${col}">○</span> <span style="text-decoration:line-through">${esc(src)}</span> <i style="font-size:11px">(hidden)</i></div>`);
-      return;
-    }
-    let R;
-    if (/^\s*(∬|∫|int\b)/i.test(src)) {
-      if (/^\s*(∬|∫\s*∫)/.test(src) || /d[xy]\s*d[xy]\s*$/i.test(src)) IR.push(src);
-      else SI.push(src);
-      return;
-    }
-    try {
-      R = rel(src, definedVars);
-    } catch (e) {
-      out.push(`<div style="color:#b42318">${esc(src)}: ${esc(e.message)}</div>`);
-      return;
-    }
-    if (!R) return;
-    const C = { src, k, col, R, segs: [] };
-    CURVES.push(C);
-    if (R.ex) {
-      if (R.ex === "y") EY.push(R.g);
-      g.strokeStyle = col; g.lineWidth = 2.2; g.beginPath(); let on = 0, px = 0, py = 0; const n = R.ex === "y" ? W : H;
-      for (let i = 0; i <= n; i++) {
-        const w = R.g(R.ex === "y" ? X(i) : Y(i)); if (!isFinite(w)) { on = 0; continue } const sx = R.ex === "y" ? i : PX(w), sy = R.ex === "y" ? PY(w) : i;
-        if (Math.abs(sx) > 1e5 || Math.abs(sy) > 1e5) { on = 0; continue } if (on && Math.hypot(sx - px, sy - py) > 2 * Math.max(W, H)) on = 0; g[on ? "lineTo" : "moveTo"](sx, sy); on = 1; px = sx; py = sy
-      }
-      g.stroke();
-      out.push(`<div><span style="color:${col}">●</span> ${esc(src)}${R.evalConst !== null ? ` = <b>${R.evalConst}</b>` : ""}</div>`);
-      return;
-    }
-    const v = new Float32Array(N * (ny + 1));
-    for (let j = 0; j <= ny; j++) { const y = Y(j * h); for (let i = 0; i <= nx; i++) v[j * N + i] = R.f(X(i * h), y) }
-    if (R.op !== "=") {
-      const ge = R.op[0] === ">"; g.fillStyle = col + "33";
-      for (let j = 0; j < ny; j++) {
-        let s0 = -1; for (let i = 0; i <= nx; i++) {
-          let q = false; if (i < nx) { const m = (v[j * N + i] + v[j * N + i + 1] + v[(j + 1) * N + i] + v[(j + 1) * N + i + 1]) / 4; q = ge ? m >= 0 : m <= 0 }
-          if (q && s0 < 0) s0 = i; if (!q && s0 >= 0) { g.fillRect(s0 * h, j * h, (i - s0) * h, h + .5); s0 = -1 }
-        }
-      }
-    }
-    g.strokeStyle = col; g.lineWidth = 2.2; g.setLineDash(R.op.length === 1 && R.op !== "=" ? [6, 4] : []); g.beginPath();
-    const L = (a, b) => a / (a - b);
-    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-      const a = v[j * N + i], b = v[j * N + i + 1], c2 = v[(j + 1) * N + i + 1], d = v[(j + 1) * N + i];
-      if (!(isFinite(a) && isFinite(b) && isFinite(c2) && isFinite(d))) continue; const x = i * h, y = j * h, q = [];
-      if ((a < 0) !== (b < 0)) q.push([x + h * L(a, b), y]); if ((b < 0) !== (c2 < 0)) q.push([x + h, y + h * L(b, c2)]); if ((d < 0) !== (c2 < 0)) q.push([x + h * L(d, c2), y + h]); if ((a < 0) !== (d < 0)) q.push([x, y + h * L(a, d)]);
-      if (q.length >= 2) { g.moveTo(q[0][0], q[0][1]); g.lineTo(q[1][0], q[1][1]); C.segs.push([[X(q[0][0]), Y(q[0][1])], [X(q[1][0]), Y(q[1][1])]]); if (q.length === 4) { g.moveTo(q[2][0], q[2][1]); g.lineTo(q[3][0], q[3][1]); C.segs.push([[X(q[2][0]), Y(q[2][1])], [X(q[3][0]), Y(q[3][1])]]) } }
-    }
-    g.stroke(); g.setLineDash([]); out.push(`<div><span style="color:${col}">●</span> ${esc(src)}</div>`)
-  });
-
-  SI.forEach(src => {
-    try {
-      const t = src.replace(/^\s*(∫|int)/i, ""), m = t.match(/^\s*[\[(]\s*([^,\])]+?)\s*,\s*([^\])]+?)\s*[\])]\s*(.*)$/); if (!m) throw Error("Write limits like ∫[0,2] x^2 dx");
-      const a = num(m[1]), b = num(m[2]), body = m[3].replace(/\s*d[xy]\s*$/i, ""), fx = mk(body, allVarsX); if (!(b > a)) throw Error("The first limit must be smaller than the second");
-      const N2 = 2000, dx = (b - a) / N2; let s = 0; for (let i = 0; i <= N2; i++) s += (i === 0 || i === N2 ? 1 : i % 2 ? 4 : 2) * fx(a + i * dx, ...vValsX); s *= dx / 3; if (!isFinite(s)) throw Error("The function is not defined on [a, b]");
-      g.save(); g.beginPath(); g.moveTo(PX(a), PY(0)); for (let i = 0; i <= 200; i++) { const x = a + (b - a) * i / 200; g.lineTo(PX(x), PY(fx(x, ...vValsX))) } g.lineTo(PX(b), PY(0)); g.closePath(); g.fillStyle = "rgba(228,87,46,.25)"; g.fill();
-      g.strokeStyle = "#e4572e"; g.lineWidth = 2.2; g.beginPath(); for (let i = 0; i <= 200; i++) { const x = a + (b - a) * i / 200; g[i ? "lineTo" : "moveTo"](PX(x), PY(fx(x, ...vValsX))) } g.stroke(); g.restore();
-      out.push(`<div>∫ from ${a} to ${b} of ${esc(body.trim())} dx = <b>${F(s)}</b></div>`)
-    } catch (e) { out.push(`<div style="color:#b42318">${esc(src)}: ${esc(e.message)}</div>`) }
-  });
-
-  if (EY.length >= 2) {
-    const f1 = EY[0], f2 = EY[1], dd = x => f1(x) - f2(x), rt = []; let pa = X(-20), pv = dd(pa);
-    const Smp = W * 2 + 40;
-    for (let i = 1; i <= Smp; i++) { const x = X((i - 20) / 2), vv = dd(x); if (isFinite(pv) && isFinite(vv) && (pv < 0) !== (vv < 0)) { let lo = pa, hi = x; for (let q = 0; q < 50; q++) { const m = (lo + hi) / 2; if ((dd(m) < 0) === (pv < 0)) lo = m; else hi = m } rt.push((lo + hi) / 2) } pa = x; pv = vv }
-    g.save(); let area = 0;
-    for (let i = 0; i + 1 < rt.length; i++) {
-      const r0 = rt[i], r1 = rt[i + 1], n = 80;
-      g.fillStyle = "rgba(45,212,191,.42)";
-      g.beginPath();
-      for (let j = 0; j <= n; j++) { const x = r0 + (r1 - r0) * j / n; g[j ? "lineTo" : "moveTo"](PX(x), PY(f1(x))) }
-      for (let j = n; j >= 0; j--) { const x = r0 + (r1 - r0) * j / n; g.lineTo(PX(x), PY(f2(x))) }
-      g.closePath();
-      g.fill();
-      g.strokeStyle = "rgba(15,118,110,.85)";
-      g.lineWidth = 1.8;
-      g.stroke();
-      const M = 2000; for (let j = 0; j < M; j++) { const x = r0 + (r1 - r0) * (j + .5) / M; area += Math.abs(dd(x)) * (r1 - r0) / M }
-    }
-    g.restore(); if (rt.length > 1) out.push(`<div>Bounded region area = <b>${F(area)}</b></div>`);
-    if (IR.length && rt.length < 2) out.push(`<div style="color:#b42318">Region not closed: the two curves must cross at 2 or more points in view.</div>`);
-    else IR.forEach(src => {
-      try {
-        const t = src.replace(/^\s*(∬|∫∫|∫|int)/i, "").replace(/\s*(d[xy]\s*d[xy]|d[xy]|dA)\s*$/i, ""), fx = mk(t, allVarsXY); let tot = 0;
-        for (let i = 0; i + 1 < rt.length; i++) { const r0 = rt[i], r1 = rt[i + 1], M = 600, dx = (r1 - r0) / M; for (let j = 0; j < M; j++) { const x = r0 + (j + .5) * dx, u = f1(x), w = f2(x), lo = Math.min(u, w), hi = Math.max(u, w), K = 150, dy = (hi - lo) / K; let s2 = 0; for (let m = 0; m < K; m++) s2 += fx(x, lo + (m + .5) * dy, ...vValsX); tot += s2 * dy * dx } }
-        out.push(`<div>∬ (${esc(t.trim())}) dA over the region = <b>${F(tot)}</b></div>`)
-      } catch (e) { out.push(`<div style="color:#b42318">${esc(src)}: ${esc(e.message)}</div>`) }
-    });
-  }
-  if (IR.length && EY.length < 2) out.push(`<div style="color:#b42318">Add two y= curves (like y=x and y=x^3) to define the region for the integral.</div>`);
-  const allPts = [], x0 = X(0), x1 = X(W), y0 = Y(H), y1 = Y(0);
-
-  // Find X and Y intercepts for explicit curves (graph key points)
-  CURVES.forEach(C => {
-    if (C.R.ex === "y" && C.R.g) {
-      const y0v = C.R.g(0);
-      if (isFinite(y0v)) allPts.push([0, y0v]);
-      const Smp = Math.max(Math.round(W * 1.5), 600), dx = (x1 - x0) / Smp;
-      let px = x0, py = C.R.g(px);
-      for (let s = 1; s <= Smp; s++) {
-        const cx = x0 + s * dx, cy = C.R.g(cx);
-        if (isFinite(py) && isFinite(cy) && ((py < 0 && cy >= 0) || (py > 0 && cy <= 0) || Math.abs(cy) < 1e-11)) {
-          let lo = px, hi = cx, dlo = py, dhi = cy;
-          for (let it = 0; it < 32; it++) {
-            const m = (lo + hi) / 2, my = C.R.g(m);
-            if (!isFinite(my)) break;
-            if (Math.abs(my) < 1e-10) { lo = hi = m; break; }
-            if ((dlo < 0 && my > 0) || (dlo > 0 && my < 0)) { hi = m; dhi = my; } else { lo = m; dlo = my; }
-          }
-          const rx = (lo + hi) / 2;
-          if (isFinite(rx) && Math.abs(C.R.g(rx)) < 0.05) allPts.push([rx, 0]);
-        }
-        px = cx; py = cy;
-      }
-    } else if (C.R.ex === "x" && C.R.g) {
-      const x0v = C.R.g(0);
-      if (isFinite(x0v)) allPts.push([x0v, 0]);
-      const Smp = Math.max(Math.round(H * 1.5), 600), dy = (y1 - y0) / Smp;
-      let py = y0, px = C.R.g(py);
-      for (let s = 1; s <= Smp; s++) {
-        const cy = y0 + s * dy, cx = C.R.g(cy);
-        if (isFinite(px) && isFinite(cx) && ((px < 0 && cx >= 0) || (px > 0 && cx <= 0) || Math.abs(cx) < 1e-11)) {
-          let lo = py, hi = cy, dlo = px, dhi = cx;
-          for (let it = 0; it < 32; it++) {
-            const m = (lo + hi) / 2, mx = C.R.g(m);
-            if (!isFinite(mx)) break;
-            if (Math.abs(mx) < 1e-10) { lo = hi = m; break; }
-            if ((dlo < 0 && mx > 0) || (dlo > 0 && mx < 0)) { hi = m; dhi = mx; } else { lo = m; dlo = mx; }
-          }
-          const ry = (lo + hi) / 2;
-          if (isFinite(ry) && Math.abs(C.R.g(ry)) < 0.05) allPts.push([0, ry]);
-        }
-        py = cy; px = cx;
-      }
-    }
-  });
-
-  for (let i = 0; i < CURVES.length; i++) for (let j = i + 1; j < CURVES.length; j++) {
-    const C1 = CURVES[i], C2 = CURVES[j], R1 = C1.R, R2 = C2.R;
-    if (R1.ex === "y" && R2.ex === "y") {
-      const f1 = R1.g, f2 = R2.g, Smp = Math.max(Math.round(W * 1.5), 600), dx = (x1 - x0) / Smp; let px = x0, pd = f1(px) - f2(px);
-      for (let s = 1; s <= Smp; s++) {
-        const cx = x0 + s * dx, yA = f1(cx), yB = f2(cx); if (!isFinite(yA) || !isFinite(yB)) { px = cx; pd = NaN; continue } const cd = yA - yB;
-        if (isFinite(pd) && ((pd < 0 && cd >= 0) || (pd > 0 && cd <= 0) || Math.abs(cd) < 1e-11)) {
-          let lo = px, hi = cx, dlo = pd, dhi = cd;
-          for (let it = 0; it < 36; it++) { const m = (lo + hi) / 2, m1 = f1(m), m2 = f2(m); if (!isFinite(m1) || !isFinite(m2)) break; const dm = m1 - m2; if (Math.abs(dm) < 1e-10) { lo = hi = m; break } if ((dlo < 0 && dm > 0) || (dlo > 0 && dm < 0)) { hi = m; dhi = dm } else { lo = m; dlo = dm } }
-          const root = (lo + hi) / 2, yr = f1(root); if (isFinite(yr) && isFinite(f2(root)) && Math.abs(yr - f2(root)) < .05) allPts.push([root, yr])
-        } px = cx; pd = cd
-      }
-    } else if (R1.ex === "x" && R2.ex === "x") {
-      const g1 = R1.g, g2 = R2.g, Smp = Math.max(Math.round(H * 1.5), 600), dy = (y1 - y0) / Smp; let py = y0, pd = g1(py) - g2(py);
-      for (let s = 1; s <= Smp; s++) {
-        const cy = y0 + s * dy, xA = g1(cy), xB = g2(cy); if (!isFinite(xA) || !isFinite(xB)) { py = cy; pd = NaN; continue } const cd = xA - xB;
-        if (isFinite(pd) && ((pd < 0 && cd >= 0) || (pd > 0 && cd <= 0) || Math.abs(cd) < 1e-11)) {
-          let lo = py, hi = cy, dlo = pd, dhi = cd;
-          for (let it = 0; it < 36; it++) { const m = (lo + hi) / 2, m1 = g1(m), m2 = g2(m); if (!isFinite(m1) || !isFinite(m2)) break; const dm = m1 - m2; if (Math.abs(dm) < 1e-10) { lo = hi = m; break } if ((dlo < 0 && dm > 0) || (dlo > 0 && dm < 0)) { hi = m; dhi = dm } else { lo = m; dlo = dm } }
-          const root = (lo + hi) / 2, xr = g1(root); if (isFinite(xr) && isFinite(g2(root)) && Math.abs(xr - g2(root)) < .05) allPts.push([xr, root])
-        } py = cy; pd = cd
-      }
-    } else if ((R1.ex === "y" && R2.ex === "x") || (R1.ex === "x" && R2.ex === "y")) {
-      const Cy = R1.ex === "y" ? R1 : R2, Cx = R1.ex === "x" ? R1 : R2, fy = Cy.g, gx = Cx.g, Smp = Math.max(Math.round(W * 1.5), 600), dx = (x1 - x0) / Smp; let px = x0, pd = px - gx(fy(px));
-      for (let s = 1; s <= Smp; s++) {
-        const cx = x0 + s * dx, cy = fy(cx); if (!isFinite(cy)) { px = cx; pd = NaN; continue } const cd = cx - gx(cy);
-        if (isFinite(pd) && isFinite(cd) && ((pd < 0 && cd >= 0) || (pd > 0 && cd <= 0) || Math.abs(cd) < 1e-11)) {
-          let lo = px, hi = cx, dlo = pd, dhi = cd;
-          for (let it = 0; it < 36; it++) { const m = (lo + hi) / 2, my = fy(m); if (!isFinite(my)) break; const dm = m - gx(my); if (Math.abs(dm) < 1e-10) { lo = hi = m; break } if ((dlo < 0 && dm > 0) || (dlo > 0 && dm < 0)) { hi = m; dhi = dm } else { lo = m; dlo = dm } }
-          const root = (lo + hi) / 2, yr = fy(root); if (isFinite(yr) && isFinite(gx(yr)) && Math.abs(root - gx(yr)) < .05) allPts.push([root, yr])
-        } px = cx; pd = cd
-      }
-      const Ny = Math.max(Math.round(H * 1.5), 600), dy = (y1 - y0) / Ny; let py = y0, pdy = py - fy(gx(py));
-      for (let s = 1; s <= Ny; s++) {
-        const cy = y0 + s * dy, cx = gx(cy); if (!isFinite(cx)) { py = cy; pdy = NaN; continue } const cdy = cy - fy(cx);
-        if (isFinite(pdy) && isFinite(cdy) && ((pdy < 0 && cdy >= 0) || (pdy > 0 && cdy <= 0) || Math.abs(cdy) < 1e-11)) {
-          let lo = py, hi = cy, dlo = pdy, dhi = cdy;
-          for (let it = 0; it < 36; it++) { const m = (lo + hi) / 2, mx = gx(m); if (!isFinite(mx)) break; const dm = m - fy(mx); if (Math.abs(dm) < 1e-10) { lo = hi = m; break } if ((dlo < 0 && dm > 0) || (dlo > 0 && dm < 0)) { hi = m; dhi = dm } else { lo = m; dlo = dm } }
-          const root = (lo + hi) / 2, xr = gx(root); if (isFinite(xr) && isFinite(fy(xr)) && Math.abs(root - fy(xr)) < .05) allPts.push([xr, root])
-        } py = cy; pdy = cdy
-      }
-    } else if (R1.ex === "y" || R2.ex === "y") {
-      const Ce = R1.ex === "y" ? R1 : R2, Ci = R1.ex === "y" ? R2 : R1, fe = Ce.g, fi = Ci.f, Smp = Math.max(Math.round(W * 1.5), 600), dx = (x1 - x0) / Smp; let px = x0, pd = fi(px, fe(px));
-      for (let s = 1; s <= Smp; s++) {
-        const cx = x0 + s * dx, cy = fe(cx); if (!isFinite(cy)) { px = cx; pd = NaN; continue } const cd = fi(cx, cy);
-        if (isFinite(pd) && isFinite(cd) && ((pd < 0 && cd >= 0) || (pd > 0 && cd <= 0) || Math.abs(cd) < 1e-11)) {
-          let lo = px, hi = cx, dlo = pd, dhi = cd;
-          for (let it = 0; it < 36; it++) { const m = (lo + hi) / 2, my = fe(m); if (!isFinite(my)) break; const dm = fi(m, my); if (Math.abs(dm) < 1e-10) { lo = hi = m; break } if ((dlo < 0 && dm > 0) || (dlo > 0 && dm < 0)) { hi = m; dhi = dm } else { lo = m; dlo = dm } }
-          const root = (lo + hi) / 2, yr = fe(root); if (isFinite(yr) && Math.abs(fi(root, yr)) < .1) allPts.push([root, yr])
-        } px = cx; pd = cd
-      }
-    } else if (R1.ex === "x" || R2.ex === "x") {
-      const Ce = R1.ex === "x" ? R1 : R2, Ci = R1.ex === "x" ? R2 : R1, ge = Ce.g, fi = Ci.f, Smp = Math.max(Math.round(H * 1.5), 600), dy = (y1 - y0) / Smp; let py = y0, pd = fi(ge(py), py);
-      for (let s = 1; s <= Smp; s++) {
-        const cy = y0 + s * dy, cx = ge(cy); if (!isFinite(cx)) { py = cy; pd = NaN; continue } const cd = fi(cx, cy);
-        if (isFinite(pd) && isFinite(cd) && ((pd < 0 && cd >= 0) || (pd > 0 && cd <= 0) || Math.abs(cd) < 1e-11)) {
-          let lo = py, hi = cy, dlo = pd, dhi = cd;
-          for (let it = 0; it < 36; it++) { const m = (lo + hi) / 2, mx = ge(m); if (!isFinite(mx)) break; const dm = fi(mx, m); if (Math.abs(dm) < 1e-10) { lo = hi = m; break } if ((dlo < 0 && dm > 0) || (dlo > 0 && dm < 0)) { hi = m; dhi = dm } else { lo = m; dlo = dm } }
-          const root = (lo + hi) / 2, xr = ge(root); if (isFinite(xr) && Math.abs(fi(xr, root)) < .1) allPts.push([xr, root])
-        } py = cy; pd = cd
-      }
-    } else if (C1.segs.length && C2.segs.length) {
-      for (const [p1, p2] of C1.segs) for (const [p3, p4] of C2.segs) {
-        const denom = (p4[1] - p3[1]) * (p2[0] - p1[0]) - (p4[0] - p3[0]) * (p2[1] - p1[1]);
-        if (Math.abs(denom) > 1e-10) {
-          const ua = ((p4[0] - p3[0]) * (p1[1] - p3[1]) - (p4[1] - p3[1]) * (p1[0] - p3[0])) / denom, ub = ((p2[0] - p1[0]) * (p1[1] - p3[1]) - (p2[1] - p1[1]) * (p1[0] - p3[0])) / denom;
-          if (ua >= 0 && ua <= 1 && ub >= 0 && ub <= 1) allPts.push([p1[0] + ua * (p2[0] - p1[0]), p1[1] + ua * (p2[1] - p1[1])])
-        }
-      }
-    }
-  }
-  const uniq = []; allPts.forEach(([x, y]) => { if (!isFinite(x) || !isFinite(y)) return; const sx = PX(x), sy = PY(y); if (sx < -20 || sx > W + 20 || sy < -20 || sy > H + 20) return; if (!uniq.some(([ux, uy]) => Math.hypot(PX(ux) - sx, PY(uy) - sy) < 8)) uniq.push([x, y]) });
-  uniq.forEach(([x, y]) => {
-    const px = PX(x), py = PY(y);
-    const isYaxis = Math.abs(x) < 1e-4;
-    const isXaxis = Math.abs(y) < 1e-4;
-    const dotCol = isYaxis ? "#ef4444" : isXaxis ? "#2563eb" : "#e4572e";
-    const haloCol = isYaxis ? "rgba(239, 68, 68, 0.28)" : isXaxis ? "rgba(37, 99, 235, 0.28)" : "rgba(228, 87, 46, 0.22)";
-    g.save();
-    g.fillStyle = haloCol;
-    g.beginPath();
-    g.arc(px, py, 11, 0, TAU);
-    g.fill();
-    g.fillStyle = "#fff";
-    g.beginPath();
-    g.arc(px, py, 5.5, 0, TAU);
-    g.fill();
-    g.fillStyle = dotCol;
-    g.strokeStyle = "#fff";
-    g.lineWidth = 1.5;
-    g.beginPath();
-    g.arc(px, py, 4, 0, TAU);
-    g.fill();
-    g.stroke();
-    if (uniq.length <= 15) {
-      const txt = "(" + F(x) + ", " + F(y) + ")"; g.font = "bold 12px Inter,sans-serif"; const tw = g.measureText(txt).width, bx = px + 8, by = py - 8;
-      g.fillStyle = "rgba(255,255,255,.94)"; g.strokeStyle = "rgba(22,41,59,.18)"; g.lineWidth = 1; g.beginPath();
-      if (g.roundRect) g.roundRect(bx - 4, by - 12, tw + 8, 17, 4); else g.rect(bx - 4, by - 12, tw + 8, 17); g.fill(); g.stroke();
-      g.fillStyle = "#16293b"; g.fillText(txt, bx, by);
-    }
-    g.restore()
-  });
-  if (uniq.length) out.push(`<div><b>Intersections &amp; Intercepts:</b> ${uniq.map(([x, y]) => "(" + F(x) + ", " + F(y) + ")").join(", ")}</div>`);
-  setStageBadge("");
-  $("out").innerHTML = out.join("") + `<div class="dim">Shaded = inequality holds. Dashed edge = strict (&lt; or &gt;). Halos = intercepts &amp; intersections.</div>`
-}
-const G2 = () => S.mode === "gr" || S.mode === "one" || (S.mode === "cart" && S.dv === "2") || (S.mode === "polar" && S.dv === "2") || (S.mode === "rev" && S.vw === "2") || (S.mode === "tri" && S.tv === "2");
-let gq = 0; const qd = () => { if (!gq) gq = requestAnimationFrame(() => { gq = 0; try { S.mode === "gr" ? drawGr() : S.mode === "cart" ? drawCart() : S.mode === "polar" ? drawPolar() : S.mode === "tri" ? drawTri() : S.mode === "one" ? drawOne() : drawRev() } catch (_) { } }) };
-
-function updateLockUI() {
-  const isLocked = !!S.lockedView;
-  if (c) {
-    c.classList.toggle("view-locked", isLocked);
-    c.style.touchAction = isLocked ? "pan-y" : "none";
-  }
-  const btnStage = $("btn-lock-view");
-  if (btnStage) {
-    btnStage.setAttribute("aria-pressed", isLocked ? "true" : "false");
-    btnStage.classList.toggle("locked", isLocked);
-    btnStage.title = isLocked ? "Unlock camera view (enable rotation and zoom)" : "Lock camera view (freeze rotation and zoom)";
-    const shackle = btnStage.querySelector(".lock-shackle");
-    if (shackle) {
-      shackle.setAttribute("d", isLocked ? "M8 11V7a4 4 0 0 1 8 0v4" : "M8 11V7a4 4 0 0 1 8 0v1");
-    }
-  }
-}
-
-function toggleLockView() {
-  S.lockedView = !S.lockedView;
-  updateLockUI();
-  update();
-}
-
-c.addEventListener("pointerdown", e => {
-  if (S.lockedView) return;
-  if (is3D()) {
-    cancelAnimationFrame(camAnim);
-    PT.set(e.pointerId, [e.clientX, e.clientY]);
-    drag = [e.clientX, e.clientY];
-    c.setPointerCapture(e.pointerId);
-    c.classList.add("grabbing");
-    return;
-  }
-  if (!G2()) return;
-  PT.set(e.pointerId, [e.clientX, e.clientY]);
-  c.setPointerCapture(e.pointerId);
-  c.classList.add("grabbing");
-});
-
-c.addEventListener("pointermove", e => {
-  if (S.lockedView) return;
-  if (is3D()) {
-    if (PT.has(e.pointerId)) PT.set(e.pointerId, [e.clientX, e.clientY]);
-    if (PT.size >= 2) {
-      const arr = [...PT.values()];
-      const dist = Math.hypot(arr[0][0] - arr[1][0], arr[0][1] - arr[1][1]);
-      if (lastPinchDist > 0 && dist > 0) {
-        zoom3D = Math.max(0.25, Math.min(6, zoom3D * (dist / lastPinchDist)));
-        qd();
-      }
-      lastPinchDist = dist;
-      return;
-    }
-    if (!drag) return;
-    yaw += (e.clientX - drag[0]) * 0.009;
-    pit = Math.max(0.04, Math.min(1.53, pit + (e.clientY - drag[1]) * 0.009));
-    drag = [e.clientX, e.clientY];
-    qd();
-    return;
-  }
-  if (!G2() || !PT.has(e.pointerId)) return;
-  const o = PT.get(e.pointerId), n = [e.clientX, e.clientY];
-  if (PT.size === 1) { V.cx -= (n[0] - o[0]) / V.s; V.cy -= (n[1] - o[1]) / V.s }
-  else if (PT.size === 2) { const q = [...PT].find(([id]) => id !== e.pointerId)[1], d0 = Math.hypot(o[0] - q[0], o[1] - q[1]), d1 = Math.hypot(n[0] - q[0], n[1] - q[1]); if (d0 > 0) V.s = Math.min(1e4, Math.max(1, V.s * d1 / d0)) }
-  PT.set(e.pointerId, n); qd()
-});
-
-["pointerup", "pointercancel"].forEach(t => c.addEventListener(t, e => {
-  c.classList.remove("grabbing");
-  PT.delete(e.pointerId);
-  if (PT.size < 2) lastPinchDist = 0;
-  if (PT.size === 0) drag = null;
-}));
-
-c.addEventListener("wheel", e => {
-  if (S.lockedView) return;
-  if (is3D()) {
-    e.preventDefault();
-    cancelAnimationFrame(camAnim);
-    zoom3D = Math.max(0.25, Math.min(6, zoom3D * Math.exp(-e.deltaY * 0.0015)));
-    qd();
-    return;
-  }
-  if (!G2()) return;
-  e.preventDefault();
-  const r = c.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, wx = (mx - W / 2) / V.s + V.cx, wy = V.cy - (my - H / 2) / V.s;
-  V.s = Math.min(1e4, Math.max(1, V.s * Math.exp(-e.deltaY * .0015)));
-  V.cx = wx - (mx - W / 2) / V.s;
-  V.cy = wy + (my - H / 2) / V.s;
-  qd();
-}, { passive: false });
-
-c.addEventListener("dblclick", () => {
-  if (S.lockedView) return;
-  if (is3D()) {
-    tween3D(-0.7, 0.45, 1, 380);
-  } else if (G2()) {
-    resetV();
-    qd();
-  }
-});
-
-panel.addEventListener("click", e => {
-  if (S.mode !== "gr") return;
-  const t = e.target;
-  const curveDotBtn = t.closest(".graph-icon-badge.curve");
-  if (curveDotBtn) {
-    const idx = +curveDotBtn.dataset.i;
-    if (!isNaN(idx) && idx >= 0 && idx < S.eq.length) {
-      if (!S.hiddenEq) S.hiddenEq = {};
-      const isHidden = !S.hiddenEq[idx];
-      S.hiddenEq[idx] = isHidden;
-      const col = PAL[idx % PAL.length];
-      curveDotBtn.classList.toggle("hidden-curve", isHidden);
-      curveDotBtn.title = isHidden ? "Click to show graph" : "Click to hide graph";
-      curveDotBtn.setAttribute("aria-label", (isHidden ? "Show" : "Hide") + " graph for equation " + (idx + 1));
-      const card = curveDotBtn.closest(".graph-card");
-      if (card) card.classList.toggle("is-hidden", isHidden);
-      if (isHidden) {
-        curveDotBtn.style.background = "transparent";
-        curveDotBtn.style.border = `2.5px solid ${col}`;
-        const path = curveDotBtn.querySelector("svg path");
-        if (path) path.setAttribute("stroke", col);
-        const svg = curveDotBtn.querySelector("svg");
-        if (svg) svg.style.opacity = "0.45";
-      } else {
-        curveDotBtn.style.background = col;
-        curveDotBtn.style.border = "none";
-        const path = curveDotBtn.querySelector("svg path");
-        if (path) path.setAttribute("stroke", "#ffffff");
-        const svg = curveDotBtn.querySelector("svg");
-        if (svg) svg.style.opacity = "1";
-      }
-      drawGr();
-    }
-    return;
-  }
-  const addSliderBtn = t.closest(".btn-add-slider");
-  if (addSliderBtn) {
-    const v = addSliderBtn.dataset.var;
-    if (v && !S.eq.some(q => new RegExp(`^\\s*${v}\\s*=`, "i").test(q))) {
-      S.eq.push(`${v} = 1`);
-    }
-    eqRows();
-    update();
-    return;
-  }
-  const addAllBtn = t.closest(".btn-add-slider-all");
-  if (addAllBtn) {
-    const vars = (addAllBtn.dataset.vars || "").split(",");
-    vars.forEach(v => {
-      v = v.trim();
-      if (v && !S.eq.some(q => new RegExp(`^\\s*${v}\\s*=`, "i").test(q))) {
-        S.eq.push(`${v} = 1`);
-      }
-    });
-    eqRows();
-    update();
-    return;
-  }
-  const playBtn = t.closest(".slider-play-btn");
-  if (playBtn) {
-    const v = playBtn.dataset.var;
-    if (v && S.sliderMeta && S.sliderMeta[v]) {
-      const meta = S.sliderMeta[v];
-      meta.playing = !meta.playing;
-      playBtn.classList.toggle("playing", meta.playing);
-      playBtn.innerHTML = meta.playing
-        ? `<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="4" width="4.5" height="16" rx="1.5"/><rect x="14.5" y="4" width="4.5" height="16" rx="1.5"/></svg>`
-        : `<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>`;
-      if (meta.playing && !sliderAnimId) {
-        sliderAnimId = requestAnimationFrame(tickSliders);
-      }
-    }
-    return;
-  }
-  const loopBtn = t.closest(".slider-loop-btn");
-  if (loopBtn) {
-    const v = loopBtn.dataset.var;
-    if (v && S.sliderMeta && S.sliderMeta[v]) {
-      const meta = S.sliderMeta[v];
-      meta.loop = meta.loop === "loop" ? "bounce" : "loop";
-      loopBtn.textContent = meta.loop === "loop" ? "→" : "⇄";
-      loopBtn.title = "Animation loop mode: " + meta.loop;
-    }
-    return;
-  }
-  if (t.id === "addeq") {
-    eqNow();
-    S.eq.push("");
-    eqRows();
-    const lastInp = $("e" + (S.eq.length - 1));
-    if (lastInp) lastInp.focus();
-    return;
-  }
-  if (t.id === "rst") {
-    resetV();
-    update();
-    return;
-  }
-  const delBtn = t.closest(".graph-btn-delete") || (t.classList.contains("seg-x") ? t : null);
-  if (delBtn) {
-    const idx = +delBtn.dataset.i;
-    S.eq.splice(idx, 1);
-    if (S.hiddenEq) {
-      delete S.hiddenEq[idx];
-      const newHidden = {};
-      Object.keys(S.hiddenEq).forEach(k => {
-        const ki = +k;
-        if (ki > idx) newHidden[ki - 1] = S.hiddenEq[ki];
-        else if (ki < idx) newHidden[ki] = S.hiddenEq[ki];
-      });
-      S.hiddenEq = newHidden;
-    }
-    eqRows();
-    update();
-    return;
-  }
-});
-const viewField = (id, b1, b2, l1 = "3D solid", l2 = "2D region") => `<div class="field"><label>View</label><div class="seg" id="${id}"><button type="button" data-v="${b1}">${l1}</button><button type="button" data-v="${b2}">${l2}</button></div></div>`;
-
-function build(activeIdx = 0) {
-  cancelAnimationFrame(raf);
-  cancelSliderAnim();
-  V.k2 = "";
-  document.querySelectorAll("#tabs button").forEach(b => {
-    const isAct = b.dataset.v === S.mode;
-    b.setAttribute("aria-pressed", isAct ? "true" : "false");
-    b.setAttribute("aria-selected", isAct ? "true" : "false");
-  });
-  if (S.mode === "gr") {
-    c.style.touchAction = "none";
-    resetV();
-    panel.innerHTML = `<div id="eqs"></div><div class="two" style="grid-template-columns:1fr 1fr;gap:8px"><button type="button" class="btn" id="addeq">+ Equation</button><button type="button" class="btn" id="rst" style="background:var(--bg);color:var(--ink);border-color:var(--line)">Reset view</button></div><div class="hint" style="margin-top:10px">Type any equation or relation (e.g. y=mx+b, x=2ab). Undefined parameters will prompt slider creation automatically. Drag to pan, pinch or scroll to zoom.</div>`;
-    eqRows();
-    update();
-    return;
-  }
-  c.style.touchAction = "none";
-  const list0 = getList();
-  const selItem = list0[activeIdx] || list0[0];
-  if (S.mode === "one") { panel.innerHTML = `<div class="field"><label for="quick-ex">Quick examples</label>${pills(list0, activeIdx)}</div>${row("x from … to  (a, b)", 1, "0", "2")}${row("Top f(x)  and  bottom g(x)", 3, "x^2", "0")}<div class="field"><label>Sum type</label><div class="seg" id="mt"><button type="button" data-v="left">Left</button><button type="button" data-v="mid">Mid</button><button type="button" data-v="right">Right</button><button type="button" data-v="trap">Trap</button></div></div><div class="field"><div class="slider-header"><label for="n">Pieces</label><span class="slider-val" id="nv">10</span></div><input type="range" id="n" min="1" max="60" value="10"></div><div class="hint">Type f(x) as the top curve and g(x) as the bottom curve (use 0 for the x-axis). Drag to pan, pinch or scroll to zoom.</div>`; update(); return }
-  const sl = t => `<div class="field"><div class="slider-header"><label for="n">${t}</label><span class="slider-val" id="nv">14</span></div><input type="range" id="n" min="3" max="40" value="14"></div>`;
-  panel.innerHTML = S.mode === "polar" ? `<div class="field"><label for="quick-ex">Quick examples</label>${pills(list0, activeIdx)}</div><div id="cf">${cfP()}</div>${viewField("dv", "3", "2")}${sl("Wedges")}`
-    : S.mode === "tri" ? `<div class="field"><label>Coordinate system</label><div class="seg" id="sys"><button type="button" data-v="cart">Cartesian</button><button type="button" data-v="cyl">Cylindrical</button><button type="button" data-v="sph">Spherical</button></div></div><div class="field"><label for="quick-ex">Quick examples</label>${pills(list0, activeIdx)}</div><div id="cf">${fld(S.sys === "cyl" ? "f(r, θ, z) [use t for θ]" : S.sys === "sph" ? "f(ρ, θ, φ) [use p for ρ, t for θ, phi for φ]" : "f(x, y, z)", "c0", S.fxyz || "1", "e.g. 1, x+y+z, x^2+y^2+z^2") + cf3()}</div>${viewField("tv", "3", "2", "3D solid", "2D projection")}<div class="field" id="pl-field"${S.tv === "2" ? "" : ' style="display:none"'}><label>Projection plane</label><div class="seg" id="pl"><button type="button" data-v="xy">xy</button><button type="button" data-v="xz">xz</button><button type="button" data-v="yz">yz</button></div></div>`
-      : S.mode === "rev" ? `<div class="field"><label for="quick-ex">Quick examples</label>${pills(list0, activeIdx)}</div><div id="cf">${cfR()}</div><div class="field"><label>Revolve about</label><div class="seg" id="ax"><button type="button" data-v="x">x-axis</button><button type="button" data-v="y">y-axis</button></div></div><div class="field"><div class="slider-header"><label for="ang">Sweep angle</label><span class="slider-val" id="angv">360°</span></div><input type="range" id="ang" min="0" max="360" value="360"></div>${viewField("vw", "3", "2", "3D solid", "2D graph")}<button type="button" class="btn" id="play">Play revolution</button>`
-        : `<div class="field"><label for="quick-ex">Quick examples</label>${pills(list0, activeIdx)}</div><div id="cf">${cfC()}</div>${viewField("dv", "3", "2")}<div class="field"><label>Order of integration</label><div class="seg" id="ord"><button type="button" data-v="I">dy dx</button><button type="button" data-v="II">dx dy</button></div></div>${sl("Strips")}`;
-  if (selItem && selItem.v) selItem.v.forEach((v, i) => { const el = $("c" + (i + 1)); if (el) el.value = v });
-  if ($("c0")) $("c0").value = S.mode === "cart" ? (S.fxy !== undefined ? S.fxy : "1") : S.mode === "polar" ? (S.frt !== undefined ? S.frt : "1") : (S.fxyz !== undefined ? S.fxyz : "1");
-  if (selItem && selItem.ax) S.ax = selItem.ax;
-  update()
-}
-function update() {
-  if ($("nv") && $("n")) $("nv").textContent = $("n").value;
-  panel.querySelectorAll(".seg button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === (b.parentElement.id === "rev-var" ? S.revVar : b.parentElement.id === "ord" ? S.ord : b.parentElement.id === "ax" ? S.ax : b.parentElement.id === "vw" ? S.vw : b.parentElement.id === "dv" ? S.dv : b.parentElement.id === "mt" ? S.mt : b.parentElement.id === "sys" ? S.sys : b.parentElement.id === "tv" ? S.tv : b.parentElement.id === "pl" ? S.pl : S.mode)));
-  const ov = $("stage-overlay");
-  if (ov) ov.hidden = false;
-  const badge = $("stage-mode-badge");
-  if (badge) {
-    if (S.mode === "cart") badge.textContent = S.dv === "2" ? "2D Region" : "3D Surface";
-    else if (S.mode === "polar") badge.textContent = S.dv === "2" ? "2D Polar" : "3D Polar";
-    else if (S.mode === "tri") badge.textContent = S.tv === "2" ? `${S.pl.toUpperCase()} Proj` : "3D Solid";
-    else if (S.mode === "rev") badge.textContent = S.vw === "2" ? "2D Region" : "3D Solid";
-    else if (S.mode === "gr") badge.textContent = "2D Curves";
-    else badge.textContent = "Visualizer";
-  }
-  updateLockUI();
-  try { if (S.mode === "cart") drawCart(); else if (S.mode === "polar") drawPolar(); else if (S.mode === "tri") drawTri(); else if (S.mode === "rev") drawRev(); else if (S.mode === "gr") drawGr(); else if (S.mode === "one") drawOne(); } catch (e) { setStageBadge(""); $("out").innerHTML = `<div style="color:#b42318">${esc(e.message)}</div>` }
-}
-panel.addEventListener("click", e => {
-  if (e.target.id === "play") { play(); return }
-  if (e.target.classList.contains("del-pill")) {
-    e.stopPropagation();
-    const delIdx = +e.target.dataset.del;
-    const baseLen = S.mode === "cart" ? CR.length : S.mode === "polar" ? PR.length : S.mode === "tri" ? (CT[S.sys] || []).length : S.mode === "rev" ? EX.length : 5;
-    delCustom(S.mode, delIdx - baseLen);
-    build(0);
-    return;
-  }
-  const pill = e.target.closest(".pill");
-  if (pill) {
-    const idx = +pill.dataset.i;
-    pill.parentElement.querySelectorAll(".pill").forEach(p => p.setAttribute("aria-pressed", p === pill));
-    const item = getList()[idx];
-    if (item && item.v) {
-      item.v.forEach((v, i) => { const el = $("c" + (i + 1)); if (el) el.value = v });
-      if (item.ax) S.ax = item.ax;
-    }
-    if (S.mode === "rev" && $("ang")) {
-      $("ang").value = 0;
-      if ($("angv")) $("angv").textContent = "0°";
-    }
-    update();
-    return;
-  }
-  const b = e.target.closest(".seg button"); if (!b) return;
-  if (b.parentElement.id === "rev-var") {
-    S.revVar = b.dataset.v;
-    S.ax = S.revVar === "y" ? "y" : "x";
-    const cf = $("cf"); if (cf) cf.innerHTML = cfR();
-    if (S.revVar === "y") { $("c1").value = "0"; $("c2").value = "4"; $("c3").value = "0"; $("c4").value = "2*sqrt(y)"; }
-    else { $("c1").value = "0"; $("c2").value = "4"; $("c3").value = "0"; $("c4").value = "sqrt(x)"; }
-    update();
-    return;
-  }
-  if (b.parentElement.id === "ord") S.ord = b.dataset.v;
-  else if (b.parentElement.id === "ax") S.ax = b.dataset.v;
-  else if (b.parentElement.id === "mt") S.mt = b.dataset.v;
-  else if (b.parentElement.id === "vw") { S.vw = b.dataset.v; V.k2 = "" }
-  else if (b.parentElement.id === "dv") { S.dv = b.dataset.v; V.k2 = "" }
-  else if (b.parentElement.id === "sys") { S.sys = b.dataset.v; info = {}; build(0); return }
-  else if (b.parentElement.id === "tv") {
-    S.tv = b.dataset.v;
-    V.k2 = "";
-    const plField = $("pl-field");
-    if (plField) plField.style.display = S.tv === "2" ? "" : "none";
-  }
-  else if (b.parentElement.id === "pl") {
-    S.pl = b.dataset.v;
-    V.k2 = "";
-  }
-  update()
-});
-panel.addEventListener("input", e => {
-  if (e.target.id === "quick-ex") { if (e.target.value !== "custom" && e.target.value !== "") applyQuickEx(+e.target.value); return; }
-  if (e.target.id === "c0") {
-    if (S.mode === "cart") S.fxy = e.target.value;
-    else if (S.mode === "polar") S.frt = e.target.value;
-    else if (S.mode === "tri") S.fxyz = e.target.value;
-  }
-  if (/^c[0-6]$/.test(e.target.id)) {
-    const qex = $("quick-ex"); if (qex) qex.value = "custom"; panel.querySelectorAll(".pill").forEach(p => p.setAttribute("aria-pressed", "false"));
-  }
-  if (S.mode === "gr") {
-    if (e.target.classList.contains("graph-slider-range")) {
-      const v = e.target.dataset.var;
-      const idx = +e.target.dataset.i;
-      const val = parseFloat(e.target.value);
-      if (v && S.sliderMeta && S.sliderMeta[v]) {
-        S.sliderMeta[v].val = val;
-        S.eq[idx] = `${v} = ${val}`;
-        const valInput = panel.querySelector(`.slider-num-val[data-var="${v}"]`);
-        if (valInput) valInput.value = val;
-        drawGr();
-      }
-      return;
-    }
-    if (e.target.classList.contains("slider-num-val")) {
-      const v = e.target.dataset.var;
-      const idx = +e.target.dataset.i;
-      const val = parseFloat(e.target.value);
-      if (v && isFinite(val) && S.sliderMeta && S.sliderMeta[v]) {
-        S.sliderMeta[v].val = val;
-        S.eq[idx] = `${v} = ${val}`;
-        const range = panel.querySelector(`.graph-slider-range[data-var="${v}"]`);
-        if (range) range.value = val;
-        drawGr();
-      }
-      return;
-    }
-    if (e.target.classList.contains("slider-min")) {
-      const v = e.target.dataset.var;
-      const val = parseFloat(e.target.value);
-      if (v && isFinite(val) && S.sliderMeta && S.sliderMeta[v]) {
-        S.sliderMeta[v].min = val;
-        const range = panel.querySelector(`.graph-slider-range[data-var="${v}"]`);
-        if (range) range.min = val;
-      }
-      return;
-    }
-    if (e.target.classList.contains("slider-max")) {
-      const v = e.target.dataset.var;
-      const val = parseFloat(e.target.value);
-      if (v && isFinite(val) && S.sliderMeta && S.sliderMeta[v]) {
-        S.sliderMeta[v].max = val;
-        const range = panel.querySelector(`.graph-slider-range[data-var="${v}"]`);
-        if (range) range.max = val;
-      }
-      return;
-    }
-    if (e.target.classList.contains("graph-eq-input") || e.target.classList.contains("eq")) {
-      const idx = +e.target.dataset.i;
-      S.eq[idx] = e.target.value;
-      const card = e.target.closest(".graph-card");
-      if (card) {
-        const definedVars = getDefinedVars();
-        const unparams = getUndefinedParams(e.target.value, definedVars);
-        card.classList.toggle("has-warning", unparams.length > 0);
-        const iconBadge = card.querySelector(".graph-icon-badge");
-        let sliderBox = card.querySelector(".add-slider-box");
-        let evalBadge = card.querySelector(".graph-eval-badge");
-        if (unparams.length > 0) {
-          if (evalBadge) evalBadge.remove();
-          if (iconBadge) {
-            iconBadge.className = "graph-icon-badge warning";
-            iconBadge.title = "Undefined parameters: " + unparams.join(", ");
-            iconBadge.style.background = "";
-            iconBadge.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`;
-          }
-          const boxHtml = `<span class="add-slider-label">add slider:</span>${unparams.map(p => `<button type="button" class="btn-add-slider" data-var="${p}"><i>${p}</i></button>`).join(" ")}${unparams.length > 1 ? `<button type="button" class="btn-add-slider-all" data-vars="${unparams.join(",")}">all</button>` : ""}`;
-          if (!sliderBox) {
-            sliderBox = document.createElement("div");
-            sliderBox.className = "add-slider-box";
-            sliderBox.dataset.i = idx;
-            card.appendChild(sliderBox);
-          }
-          sliderBox.innerHTML = boxHtml;
-        } else {
-          if (sliderBox) sliderBox.remove();
-          if (iconBadge) {
-            const col = PAL[idx % PAL.length];
-            const isHidden = !!(S.hiddenEq && S.hiddenEq[idx]);
-            iconBadge.className = "graph-icon-badge curve" + (isHidden ? " hidden-curve" : "");
-            iconBadge.dataset.i = idx;
-            iconBadge.title = isHidden ? "Click to show graph" : "Click to hide graph";
-            iconBadge.setAttribute("aria-label", (isHidden ? "Show" : "Hide") + " graph for equation " + (idx + 1));
-            if (isHidden) {
-              iconBadge.style.background = "transparent";
-              iconBadge.style.border = `2.5px solid ${col}`;
-              iconBadge.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="${col}" stroke-width="2.8" stroke-linecap="round" style="opacity:0.45;"><path d="M4 14c3-6 5-6 8 0s5 6 8 0"/></svg>`;
-            } else {
-              iconBadge.style.background = col;
-              iconBadge.style.border = "none";
-              iconBadge.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round"><path d="M4 14c3-6 5-6 8 0s5 6 8 0"/></svg>`;
-            }
-          }
-          try {
-            const rObj = rel(e.target.value, definedVars);
-            if (rObj && rObj.evalConst !== null && rObj.evalConst !== undefined) {
-              if (!evalBadge) {
-                evalBadge = document.createElement("span");
-                evalBadge.className = "graph-eval-badge";
-                e.target.insertAdjacentElement("afterend", evalBadge);
+                }).join("");
               }
-              evalBadge.textContent = `= ${rObj.evalConst}`;
-              evalBadge.title = "Calculated value";
-            } else if (evalBadge) {
-              evalBadge.remove();
-            }
-          } catch (_) {
-            if (evalBadge) evalBadge.remove();
-          }
-        }
-      }
-      drawGr();
-      return;
-    }
-  }
-});
-panel.addEventListener("input", update);
-const VALID_MODES = ["cart", "polar", "tri", "rev", "gr", "one"];
-function switchTab(mode, push = true) {
-  if (!VALID_MODES.includes(mode)) mode = "cart";
-  if (S.mode === mode) return;
-  cancelSliderAnim();
-  S.mode = mode;
-  if (S.mode === "rev") S.vw = "3";
-  if (push) {
-    try { history.pushState({ mode: S.mode }, "", "#" + S.mode); } catch (_) { }
-  }
-  build();
-}
-$("tabs").addEventListener("click", e => { const b = e.target.closest("button"); if (b && b.dataset.v) switchTab(b.dataset.v, true) });
-let rz; window.addEventListener("resize", () => {
-  clearTimeout(rz);
-  rz = setTimeout(() => {
-    let savedSp = null;
-    try { savedSp = localStorage.getItem("calc_studio_smartpanel"); } catch (_) { }
-    if (savedSp === null && typeof isWidescreenDisplay === "function") {
-      if (isWidescreenDisplay() && !isSmartPanelActive()) {
-        setSmartPanelMode(true, false);
-      } else if (!isWidescreenDisplay() && isSmartPanelActive()) {
-        setSmartPanelMode(false, false);
-      }
-    }
-    size();
-    update();
-  }, 80);
-});
-const KP = { mode: "math", shift: false, funcsOpen: false, sound: false, native: false };
-const kp = $("kp");
-let lastIn = null;
-let audioCtx = null;
 
-function playClick(freq = 600) {
-  if (!KP.sound) return;
-  try {
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === "suspended") audioCtx.resume();
-    const osc = audioCtx.createOscillator();
-    const g = audioCtx.createGain();
-    osc.connect(g);
-    g.connect(audioCtx.destination);
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(freq * 0.5, audioCtx.currentTime + 0.035);
-    g.gain.setValueAtTime(0.04, audioCtx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.035);
-    osc.start();
-    osc.stop(audioCtx.currentTime + 0.035);
-  } catch (_) { }
-}
+              const eqNow = () => {
+                panel.querySelectorAll(".graph-eq-input, .eq").forEach(inp => {
+                  const i = +inp.dataset.i;
+                  if (!isNaN(i) && i < S.eq.length) S.eq[i] = inp.value;
+                });
+                return S.eq;
+              };
 
-const ICON_BS = '<svg width="22" height="15" viewBox="0 0 24 16" fill="currentColor"><path d="M7 1h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-1.41-.59L.29 9.12a1.6 1.6 0 0 1 0-2.24l5.3-5.29A2 2 0 0 1 7 1zm7 3.59L11.59 7 14 9.41 12.59 10.82 10.18 8.41 7.77 10.82 6.36 9.41 8.77 7 6.36 4.59 7.77 3.18l2.41 2.41 2.41-2.41L14 4.59z"/></svg>';
-const ICON_ENTER = '<svg width="20" height="16" viewBox="0 0 24 18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 3v7a4 4 0 0 1-4 4H4"/><polyline points="9 9 4 14 9 19"/></svg>';
-const ICON_LEFT = '<svg width="18" height="14" viewBox="0 0 24 16" fill="currentColor"><path d="M22 7H5.41l4.3-4.29L8.29 1.29.59 9l7.7 7.71 1.42-1.42-4.3-4.29H22V7z"/></svg>';
-const ICON_RIGHT = '<svg width="18" height="14" viewBox="0 0 24 16" fill="currentColor"><path d="M2 9h16.59l-4.3 4.29 1.42 1.42 7.7-7.71-7.7-7.71-1.42 1.42 4.3 4.29H2V9z"/></svg>';
-const ICON_AUDIO = '<svg width="18" height="16" viewBox="0 0 24 20" fill="currentColor"><path d="M3 8v8h4l5 4V4L7 8H3zm13.5 4c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 2.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>';
-const ICON_SHIFT = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3l8 9h-5v9h-6v-9H4z"/></svg>';
+              function rel(src, definedVars = {}) {
+                let t = String(src).replace(/≤/g, "<=").replace(/≥/g, ">=").trim(); if (!t) return null;
+                for (let n = 0; n < 5 && /\|/.test(t); n++) t = t.replace(/\|([^|]*)\|/g, "abs($1)");
+                const m = t.match(/<=|>=|<|>|=/); let l = "y", r = t, op = "="; if (m) { op = m[0]; l = t.slice(0, m.index); r = t.slice(m.index + op.length) }
+                if (!l.trim() || !r.trim()) return null;
+                if (l.trim().toLowerCase() === r.trim().toLowerCase()) return null;
 
-function getMathRows() {
-  return [
-    [
-      { h: "<i>x</i>", v: "x", c: "k-math" },
-      { h: "<i>y</i>", v: "y", c: "k-math" },
-      { h: "<i>a</i><sup>2</sup>", v: "^2", c: "k-math" },
-      { h: "<i>a</i><sup><i>b</i></sup>", v: "^", c: "k-math" },
-      { h: "7", v: "7", c: "k-num" },
-      { h: "8", v: "8", c: "k-num" },
-      { h: "9", v: "9", c: "k-num" },
-      { h: "÷", v: "/", c: "k-tool" },
-      { h: "funcs", c: "k-funcs k-span2" + (KP.funcsOpen ? " active" : ""), act: "funcs" }
-    ],
-    [
-      { h: "(", v: "(", c: "k-tool" },
-      { h: ")", v: ")", c: "k-tool" },
-      { h: "&lt;", v: "<", c: "k-tool" },
-      { h: "&gt;", v: ">", c: "k-tool" },
-      { h: "4", v: "4", c: "k-num" },
-      { h: "5", v: "5", c: "k-num" },
-      { h: "6", v: "6", c: "k-num" },
-      { h: "×", v: "*", c: "k-tool" },
-      { h: ICON_LEFT, c: "k-nav", act: "L" },
-      { h: ICON_RIGHT, c: "k-nav", act: "R" }
-    ],
-    [
-      { h: "|<i>a</i>|", v: "abs()", o: 1, c: "k-math" },
-      { h: ",", v: ",", c: "k-tool" },
-      { h: "≤", v: "<=", c: "k-tool" },
-      { h: "≥", v: ">=", c: "k-tool" },
-      { h: "1", v: "1", c: "k-num" },
-      { h: "2", v: "2", c: "k-num" },
-      { h: "3", v: "3", c: "k-num" },
-      { h: "−", v: "-", c: "k-tool" },
-      { h: ICON_BS, c: "k-bs k-span2", act: "bs" }
-    ],
-    [
-      { h: "ABC", c: "k-mode", act: "abc" },
-      { h: "<i>e</i>", v: "e", c: "k-math" },
-      { h: "√", v: "sqrt()", o: 1, c: "k-tool" },
-      { h: "<i>π</i>", v: "pi", c: "k-math" },
-      { h: "0", v: "0", c: "k-num" },
-      { h: ".", v: ".", c: "k-num" },
-      { h: "=", v: "=", c: "k-tool" },
-      { h: "+", v: "+", c: "k-tool" },
-      { h: ICON_ENTER, c: "k-enter k-span2", act: "enter" }
-    ]
-  ];
-}
+                const vKeys = Object.keys(definedVars);
+                const allVars = ["x", "y", ...vKeys];
+                const vVals = vKeys.map(k => definedVars[k]);
 
-function getAbcRows() {
-  const letters1 = ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"];
-  const letters2 = ["a", "s", "d", "f", "g", "h", "j", "k", "l", "θ"];
-  const letters3 = ["z", "x", "c", "v", "b", "n", "m"];
-  return [
-    letters1.map(ch => {
-      const l = KP.shift ? ch.toUpperCase() : ch;
-      return { h: "<i>" + l + "</i>", v: l, c: "k-letter" };
-    }),
-    letters2.map(ch => {
-      if (ch === "θ") return { h: "<i>θ</i>", v: "θ", c: "k-letter" };
-      const l = KP.shift ? ch.toUpperCase() : ch;
-      return { h: "<i>" + l + "</i>", v: l, c: "k-letter" };
-    }),
-    [
-      { h: ICON_SHIFT, c: "k-shift k-span1-5" + (KP.shift ? " active" : ""), act: "shift" },
-      ...letters3.map(ch => {
-        const l = KP.shift ? ch.toUpperCase() : ch;
-        return { h: "<i>" + l + "</i>", v: l, c: "k-letter" };
-      }),
-      { h: ICON_BS, c: "k-bs k-span1-5", act: "bs" }
-    ],
-    [
-      { h: "1 2 3", c: "k-mode k-span1-5", act: "123" },
-      { h: "<i>a</i><sub><i>b</i></sub>", v: "_", c: "k-tool" },
-      { h: "! <sup>%</sup>", v: "!", c: "k-tool" },
-      { h: "[ ]", v: "[]", o: 1, c: "k-tool" },
-      { h: "{ }", v: "{}", o: 1, c: "k-tool" },
-      { h: "~ <sup>:</sup>", v: ":", c: "k-tool" },
-      { h: ", <sup>'</sup>", v: ",", c: "k-tool" },
-      { h: ICON_ENTER, c: "k-enter k-span1-5", act: "enter" }
-    ]
-  ];
-}
+                const f = mk(l + "-(" + r + ")", allVars);
+                const sr = r.toLowerCase().replace(/sinh|cosh|tanh|csch|sech|coth|asin|acos|atan|asinh|acosh|atanh|sec|csc|cot|asec|acsc|acot|exp|sqrt|cbrt|abs|sign|floor|ceil|round|log|ln|mean|avg|min|max|mod/g, "");
+                const lt = l.trim().toLowerCase(); let ex = null, gg = null;
+                if (op === "=" && lt === "y" && !/y/.test(sr)) {
+                  ex = "y";
+                  const gFn = mk(r, allVars);
+                  gg = u => gFn(u, 0, ...vVals);
+                } else if (op === "=" && lt === "x" && !/x/.test(sr)) {
+                  ex = "x";
+                  const gFn = mk(r, allVars);
+                  gg = u => gFn(0, u, ...vVals);
+                }
 
-function renderKp() {
-  let popHtml = "";
-  if (KP.funcsOpen) {
-    popHtml = `
+                let evalConst = null;
+                try {
+                  const rParams = getUndefinedParams(r, definedVars);
+                  const hasX = /\bx\b/.test(r.toLowerCase());
+                  const hasY = /\by\b/.test(r.toLowerCase());
+                  if (!hasX && !hasY && rParams.length === 0) {
+                    const cFn = mk(r, allVars);
+                    const cv = cFn(0, 0, ...vVals);
+                    if (isFinite(cv)) evalConst = +Number(cv).toFixed(4);
+                  }
+                } catch (_) { }
+
+                return { f: (x, y) => f(x, y, ...vVals), op, ex, g: gg, evalConst };
+              }
+
+              function drawGr() {
+                eqNow(); const { cx, cy, s } = V, X = p => (p - W / 2) / s + cx, Y = p => cy - (p - H / 2) / s, PX = x => W / 2 + (x - cx) * s, PY = y => H / 2 - (y - cy) * s;
+                clear();
+                const raw = 60 / s, p10 = Math.pow(10, Math.floor(Math.log10(raw))), st = [1, 2, 5, 10].map(m => m * p10).find(v => v >= raw), z = st / 1e3;
+                g.save(); g.lineWidth = 1; g.font = "11px Inter,sans-serif";
+                for (let v = Math.ceil(X(0) / st) * st; v <= X(W); v += st) { const p = Math.round(PX(v)) + .5, ax = Math.abs(v) < z; g.strokeStyle = ax ? "#16293b" : "#e3eaef"; g.beginPath(); g.moveTo(p, 0); g.lineTo(p, H); g.stroke(); if (!ax) { g.fillStyle = "#5d7285"; g.fillText(+v.toPrecision(6), p + 3, Math.min(H - 4, Math.max(12, PY(0) + 13))) } }
+                for (let v = Math.ceil(Y(H) / st) * st; v <= Y(0); v += st) { const p = Math.round(PY(v)) + .5, ax = Math.abs(v) < z; g.strokeStyle = ax ? "#16293b" : "#e3eaef"; g.beginPath(); g.moveTo(0, p); g.lineTo(W, p); g.stroke(); if (!ax) { g.fillStyle = "#5d7285"; g.fillText(+v.toPrecision(6), Math.min(W - 30, Math.max(4, PX(0) + 5)), p - 3) } }
+                g.restore();
+
+                const definedVars = getDefinedVars();
+                const vKeys = Object.keys(definedVars), allVarsX = ["x", ...vKeys], vValsX = vKeys.map(k => definedVars[k]);
+                const allVarsXY = ["x", "y", ...vKeys];
+
+                const h = W < 520 ? 4 : 3, nx = Math.ceil(W / h), ny = Math.ceil(H / h), N = nx + 1, out = [], EY = [], IR = [], SI = [], CURVES = [];
+                S.eq.forEach((src, k) => {
+                  if (!src.trim()) return;
+                  const isSlider = /^\s*([a-zA-Z])\s*=\s*(-?\d*\.?\d+(?:e[+-]?\d+)?)\s*$/i.exec(src);
+                  if (isSlider && isSlider[1].toLowerCase() !== "x" && isSlider[1].toLowerCase() !== "y") {
+                    out.push(`<div><b>Slider:</b> <i>${isSlider[1].toLowerCase()}</i> = ${isSlider[2]}</div>`);
+                    return;
+                  }
+                  const col = PAL[k % PAL.length];
+                  const isHidden = !!(S.hiddenEq && S.hiddenEq[k]);
+                  if (isHidden) {
+                    out.push(`<div style="opacity:0.45;color:var(--muted);"><span style="color:${col}">○</span> <span style="text-decoration:line-through">${esc(src)}</span> <i style="font-size:11px">(hidden)</i></div>`);
+                    return;
+                  }
+                  let R;
+                  if (/^\s*(∬|∫|int\b)/i.test(src)) {
+                    if (/^\s*(∬|∫\s*∫)/.test(src) || /d[xy]\s*d[xy]\s*$/i.test(src)) IR.push(src);
+                    else SI.push(src);
+                    return;
+                  }
+                  try {
+                    R = rel(src, definedVars);
+                  } catch (e) {
+                    out.push(`<div style="color:#b42318">${esc(src)}: ${esc(e.message)}</div>`);
+                    return;
+                  }
+                  if (!R) return;
+                  const C = { src, k, col, R, segs: [] };
+                  CURVES.push(C);
+                  if (R.ex) {
+                    if (R.ex === "y") EY.push(R.g);
+                    g.strokeStyle = col; g.lineWidth = 2.2; g.beginPath(); let on = 0, px = 0, py = 0; const n = R.ex === "y" ? W : H;
+                    for (let i = 0; i <= n; i++) {
+                      const w = R.g(R.ex === "y" ? X(i) : Y(i)); if (!isFinite(w)) { on = 0; continue } const sx = R.ex === "y" ? i : PX(w), sy = R.ex === "y" ? PY(w) : i;
+                      if (Math.abs(sx) > 1e5 || Math.abs(sy) > 1e5) { on = 0; continue } if (on && Math.hypot(sx - px, sy - py) > 2 * Math.max(W, H)) on = 0; g[on ? "lineTo" : "moveTo"](sx, sy); on = 1; px = sx; py = sy
+                    }
+                    g.stroke();
+                    out.push(`<div><span style="color:${col}">●</span> ${esc(src)}${R.evalConst !== null ? ` = <b>${R.evalConst}</b>` : ""}</div>`);
+                    return;
+                  }
+                  const v = new Float32Array(N * (ny + 1));
+                  for (let j = 0; j <= ny; j++) { const y = Y(j * h); for (let i = 0; i <= nx; i++) v[j * N + i] = R.f(X(i * h), y) }
+                  if (R.op !== "=") {
+                    const ge = R.op[0] === ">"; g.fillStyle = col + "33";
+                    for (let j = 0; j < ny; j++) {
+                      let s0 = -1; for (let i = 0; i <= nx; i++) {
+                        let q = false; if (i < nx) { const m = (v[j * N + i] + v[j * N + i + 1] + v[(j + 1) * N + i] + v[(j + 1) * N + i + 1]) / 4; q = ge ? m >= 0 : m <= 0 }
+                        if (q && s0 < 0) s0 = i; if (!q && s0 >= 0) { g.fillRect(s0 * h, j * h, (i - s0) * h, h + .5); s0 = -1 }
+                      }
+                    }
+                  }
+                  g.strokeStyle = col; g.lineWidth = 2.2; g.setLineDash(R.op.length === 1 && R.op !== "=" ? [6, 4] : []); g.beginPath();
+                  const L = (a, b) => a / (a - b);
+                  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+                    const a = v[j * N + i], b = v[j * N + i + 1], c2 = v[(j + 1) * N + i + 1], d = v[(j + 1) * N + i];
+                    if (!(isFinite(a) && isFinite(b) && isFinite(c2) && isFinite(d))) continue; const x = i * h, y = j * h, q = [];
+                    if ((a < 0) !== (b < 0)) q.push([x + h * L(a, b), y]); if ((b < 0) !== (c2 < 0)) q.push([x + h, y + h * L(b, c2)]); if ((d < 0) !== (c2 < 0)) q.push([x + h * L(d, c2), y + h]); if ((a < 0) !== (d < 0)) q.push([x, y + h * L(a, d)]);
+                    if (q.length >= 2) { g.moveTo(q[0][0], q[0][1]); g.lineTo(q[1][0], q[1][1]); C.segs.push([[X(q[0][0]), Y(q[0][1])], [X(q[1][0]), Y(q[1][1])]]); if (q.length === 4) { g.moveTo(q[2][0], q[2][1]); g.lineTo(q[3][0], q[3][1]); C.segs.push([[X(q[2][0]), Y(q[2][1])], [X(q[3][0]), Y(q[3][1])]]) } }
+                  }
+                  g.stroke(); g.setLineDash([]); out.push(`<div><span style="color:${col}">●</span> ${esc(src)}</div>`)
+                });
+
+                SI.forEach(src => {
+                  try {
+                    const t = src.replace(/^\s*(∫|int)/i, ""), m = t.match(/^\s*[\[(]\s*([^,\])]+?)\s*,\s*([^\])]+?)\s*[\])]\s*(.*)$/); if (!m) throw Error("Write limits like ∫[0,2] x^2 dx");
+                    const a = num(m[1]), b = num(m[2]), body = m[3].replace(/\s*d[xy]\s*$/i, ""), fx = mk(body, allVarsX); if (!(b > a)) throw Error("The first limit must be smaller than the second");
+                    const N2 = 2000, dx = (b - a) / N2; let s = 0; for (let i = 0; i <= N2; i++) s += (i === 0 || i === N2 ? 1 : i % 2 ? 4 : 2) * fx(a + i * dx, ...vValsX); s *= dx / 3; if (!isFinite(s)) throw Error("The function is not defined on [a, b]");
+                    g.save(); g.beginPath(); g.moveTo(PX(a), PY(0)); for (let i = 0; i <= 200; i++) { const x = a + (b - a) * i / 200; g.lineTo(PX(x), PY(fx(x, ...vValsX))) } g.lineTo(PX(b), PY(0)); g.closePath(); g.fillStyle = "rgba(228,87,46,.25)"; g.fill();
+                    g.strokeStyle = "#e4572e"; g.lineWidth = 2.2; g.beginPath(); for (let i = 0; i <= 200; i++) { const x = a + (b - a) * i / 200; g[i ? "lineTo" : "moveTo"](PX(x), PY(fx(x, ...vValsX))) } g.stroke(); g.restore();
+                    out.push(`<div>∫ from ${a} to ${b} of ${esc(body.trim())} dx = <b>${F(s)}</b></div>`)
+                  } catch (e) { out.push(`<div style="color:#b42318">${esc(src)}: ${esc(e.message)}</div>`) }
+                });
+
+                if (EY.length >= 2) {
+                  const f1 = EY[0], f2 = EY[1], dd = x => f1(x) - f2(x), rt = []; let pa = X(-20), pv = dd(pa);
+                  const Smp = W * 2 + 40;
+                  for (let i = 1; i <= Smp; i++) { const x = X((i - 20) / 2), vv = dd(x); if (isFinite(pv) && isFinite(vv) && (pv < 0) !== (vv < 0)) { let lo = pa, hi = x; for (let q = 0; q < 50; q++) { const m = (lo + hi) / 2; if ((dd(m) < 0) === (pv < 0)) lo = m; else hi = m } rt.push((lo + hi) / 2) } pa = x; pv = vv }
+                  g.save(); let area = 0;
+                  for (let i = 0; i + 1 < rt.length; i++) {
+                    const r0 = rt[i], r1 = rt[i + 1], n = 80;
+                    g.fillStyle = "rgba(45,212,191,.42)";
+                    g.beginPath();
+                    for (let j = 0; j <= n; j++) { const x = r0 + (r1 - r0) * j / n; g[j ? "lineTo" : "moveTo"](PX(x), PY(f1(x))) }
+                    for (let j = n; j >= 0; j--) { const x = r0 + (r1 - r0) * j / n; g.lineTo(PX(x), PY(f2(x))) }
+                    g.closePath();
+                    g.fill();
+                    g.strokeStyle = "rgba(15,118,110,.85)";
+                    g.lineWidth = 1.8;
+                    g.stroke();
+                    const M = 2000; for (let j = 0; j < M; j++) { const x = r0 + (r1 - r0) * (j + .5) / M; area += Math.abs(dd(x)) * (r1 - r0) / M }
+                  }
+                  g.restore(); if (rt.length > 1) out.push(`<div>Bounded region area = <b>${F(area)}</b></div>`);
+                  if (IR.length && rt.length < 2) out.push(`<div style="color:#b42318">Region not closed: the two curves must cross at 2 or more points in view.</div>`);
+                  else IR.forEach(src => {
+                    try {
+                      const t = src.replace(/^\s*(∬|∫∫|∫|int)/i, "").replace(/\s*(d[xy]\s*d[xy]|d[xy]|dA)\s*$/i, ""), fx = mk(t, allVarsXY); let tot = 0;
+                      for (let i = 0; i + 1 < rt.length; i++) { const r0 = rt[i], r1 = rt[i + 1], M = 600, dx = (r1 - r0) / M; for (let j = 0; j < M; j++) { const x = r0 + (j + .5) * dx, u = f1(x), w = f2(x), lo = Math.min(u, w), hi = Math.max(u, w), K = 150, dy = (hi - lo) / K; let s2 = 0; for (let m = 0; m < K; m++) s2 += fx(x, lo + (m + .5) * dy, ...vValsX); tot += s2 * dy * dx } }
+                      out.push(`<div>∬ (${esc(t.trim())}) dA over the region = <b>${F(tot)}</b></div>`)
+                    } catch (e) { out.push(`<div style="color:#b42318">${esc(src)}: ${esc(e.message)}</div>`) }
+                  });
+                }
+                if (IR.length && EY.length < 2) out.push(`<div style="color:#b42318">Add two y= curves (like y=x and y=x^3) to define the region for the integral.</div>`);
+                const allPts = [], x0 = X(0), x1 = X(W), y0 = Y(H), y1 = Y(0);
+
+                // Find X and Y intercepts for explicit curves (graph key points)
+                CURVES.forEach(C => {
+                  if (C.R.ex === "y" && C.R.g) {
+                    const y0v = C.R.g(0);
+                    if (isFinite(y0v)) allPts.push([0, y0v]);
+                    const Smp = Math.max(Math.round(W * 1.5), 600), dx = (x1 - x0) / Smp;
+                    let px = x0, py = C.R.g(px);
+                    for (let s = 1; s <= Smp; s++) {
+                      const cx = x0 + s * dx, cy = C.R.g(cx);
+                      if (isFinite(py) && isFinite(cy) && ((py < 0 && cy >= 0) || (py > 0 && cy <= 0) || Math.abs(cy) < 1e-11)) {
+                        let lo = px, hi = cx, dlo = py, dhi = cy;
+                        for (let it = 0; it < 32; it++) {
+                          const m = (lo + hi) / 2, my = C.R.g(m);
+                          if (!isFinite(my)) break;
+                          if (Math.abs(my) < 1e-10) { lo = hi = m; break; }
+                          if ((dlo < 0 && my > 0) || (dlo > 0 && my < 0)) { hi = m; dhi = my; } else { lo = m; dlo = my; }
+                        }
+                        const rx = (lo + hi) / 2;
+                        if (isFinite(rx) && Math.abs(C.R.g(rx)) < 0.05) allPts.push([rx, 0]);
+                      }
+                      px = cx; py = cy;
+                    }
+                  } else if (C.R.ex === "x" && C.R.g) {
+                    const x0v = C.R.g(0);
+                    if (isFinite(x0v)) allPts.push([x0v, 0]);
+                    const Smp = Math.max(Math.round(H * 1.5), 600), dy = (y1 - y0) / Smp;
+                    let py = y0, px = C.R.g(py);
+                    for (let s = 1; s <= Smp; s++) {
+                      const cy = y0 + s * dy, cx = C.R.g(cy);
+                      if (isFinite(px) && isFinite(cx) && ((px < 0 && cx >= 0) || (px > 0 && cx <= 0) || Math.abs(cx) < 1e-11)) {
+                        let lo = py, hi = cy, dlo = px, dhi = cx;
+                        for (let it = 0; it < 32; it++) {
+                          const m = (lo + hi) / 2, mx = C.R.g(m);
+                          if (!isFinite(mx)) break;
+                          if (Math.abs(mx) < 1e-10) { lo = hi = m; break; }
+                          if ((dlo < 0 && mx > 0) || (dlo > 0 && mx < 0)) { hi = m; dhi = mx; } else { lo = m; dlo = mx; }
+                        }
+                        const ry = (lo + hi) / 2;
+                        if (isFinite(ry) && Math.abs(C.R.g(ry)) < 0.05) allPts.push([0, ry]);
+                      }
+                      py = cy; px = cx;
+                    }
+                  }
+                });
+
+                for (let i = 0; i < CURVES.length; i++) for (let j = i + 1; j < CURVES.length; j++) {
+                  const C1 = CURVES[i], C2 = CURVES[j], R1 = C1.R, R2 = C2.R;
+                  if (R1.ex === "y" && R2.ex === "y") {
+                    const f1 = R1.g, f2 = R2.g, Smp = Math.max(Math.round(W * 1.5), 600), dx = (x1 - x0) / Smp; let px = x0, pd = f1(px) - f2(px);
+                    for (let s = 1; s <= Smp; s++) {
+                      const cx = x0 + s * dx, yA = f1(cx), yB = f2(cx); if (!isFinite(yA) || !isFinite(yB)) { px = cx; pd = NaN; continue } const cd = yA - yB;
+                      if (isFinite(pd) && ((pd < 0 && cd >= 0) || (pd > 0 && cd <= 0) || Math.abs(cd) < 1e-11)) {
+                        let lo = px, hi = cx, dlo = pd, dhi = cd;
+                        for (let it = 0; it < 36; it++) { const m = (lo + hi) / 2, m1 = f1(m), m2 = f2(m); if (!isFinite(m1) || !isFinite(m2)) break; const dm = m1 - m2; if (Math.abs(dm) < 1e-10) { lo = hi = m; break } if ((dlo < 0 && dm > 0) || (dlo > 0 && dm < 0)) { hi = m; dhi = dm } else { lo = m; dlo = dm } }
+                        const root = (lo + hi) / 2, yr = f1(root); if (isFinite(yr) && isFinite(f2(root)) && Math.abs(yr - f2(root)) < .05) allPts.push([root, yr])
+                      } px = cx; pd = cd
+                    }
+                  } else if (R1.ex === "x" && R2.ex === "x") {
+                    const g1 = R1.g, g2 = R2.g, Smp = Math.max(Math.round(H * 1.5), 600), dy = (y1 - y0) / Smp; let py = y0, pd = g1(py) - g2(py);
+                    for (let s = 1; s <= Smp; s++) {
+                      const cy = y0 + s * dy, xA = g1(cy), xB = g2(cy); if (!isFinite(xA) || !isFinite(xB)) { py = cy; pd = NaN; continue } const cd = xA - xB;
+                      if (isFinite(pd) && ((pd < 0 && cd >= 0) || (pd > 0 && cd <= 0) || Math.abs(cd) < 1e-11)) {
+                        let lo = py, hi = cy, dlo = pd, dhi = cd;
+                        for (let it = 0; it < 36; it++) { const m = (lo + hi) / 2, m1 = g1(m), m2 = g2(m); if (!isFinite(m1) || !isFinite(m2)) break; const dm = m1 - m2; if (Math.abs(dm) < 1e-10) { lo = hi = m; break } if ((dlo < 0 && dm > 0) || (dlo > 0 && dm < 0)) { hi = m; dhi = dm } else { lo = m; dlo = dm } }
+                        const root = (lo + hi) / 2, xr = g1(root); if (isFinite(xr) && isFinite(g2(root)) && Math.abs(xr - g2(root)) < .05) allPts.push([xr, root])
+                      } py = cy; pd = cd
+                    }
+                  } else if ((R1.ex === "y" && R2.ex === "x") || (R1.ex === "x" && R2.ex === "y")) {
+                    const Cy = R1.ex === "y" ? R1 : R2, Cx = R1.ex === "x" ? R1 : R2, fy = Cy.g, gx = Cx.g, Smp = Math.max(Math.round(W * 1.5), 600), dx = (x1 - x0) / Smp; let px = x0, pd = px - gx(fy(px));
+                    for (let s = 1; s <= Smp; s++) {
+                      const cx = x0 + s * dx, cy = fy(cx); if (!isFinite(cy)) { px = cx; pd = NaN; continue } const cd = cx - gx(cy);
+                      if (isFinite(pd) && isFinite(cd) && ((pd < 0 && cd >= 0) || (pd > 0 && cd <= 0) || Math.abs(cd) < 1e-11)) {
+                        let lo = px, hi = cx, dlo = pd, dhi = cd;
+                        for (let it = 0; it < 36; it++) { const m = (lo + hi) / 2, my = fy(m); if (!isFinite(my)) break; const dm = m - gx(my); if (Math.abs(dm) < 1e-10) { lo = hi = m; break } if ((dlo < 0 && dm > 0) || (dlo > 0 && dm < 0)) { hi = m; dhi = dm } else { lo = m; dlo = dm } }
+                        const root = (lo + hi) / 2, yr = fy(root); if (isFinite(yr) && isFinite(gx(yr)) && Math.abs(root - gx(yr)) < .05) allPts.push([root, yr])
+                      } px = cx; pd = cd
+                    }
+                    const Ny = Math.max(Math.round(H * 1.5), 600), dy = (y1 - y0) / Ny; let py = y0, pdy = py - fy(gx(py));
+                    for (let s = 1; s <= Ny; s++) {
+                      const cy = y0 + s * dy, cx = gx(cy); if (!isFinite(cx)) { py = cy; pdy = NaN; continue } const cdy = cy - fy(cx);
+                      if (isFinite(pdy) && isFinite(cdy) && ((pdy < 0 && cdy >= 0) || (pdy > 0 && cdy <= 0) || Math.abs(cdy) < 1e-11)) {
+                        let lo = py, hi = cy, dlo = pdy, dhi = cdy;
+                        for (let it = 0; it < 36; it++) { const m = (lo + hi) / 2, mx = gx(m); if (!isFinite(mx)) break; const dm = m - fy(mx); if (Math.abs(dm) < 1e-10) { lo = hi = m; break } if ((dlo < 0 && dm > 0) || (dlo > 0 && dm < 0)) { hi = m; dhi = dm } else { lo = m; dlo = dm } }
+                        const root = (lo + hi) / 2, xr = gx(root); if (isFinite(xr) && isFinite(fy(xr)) && Math.abs(root - fy(xr)) < .05) allPts.push([xr, root])
+                      } py = cy; pdy = cdy
+                    }
+                  } else if (R1.ex === "y" || R2.ex === "y") {
+                    const Ce = R1.ex === "y" ? R1 : R2, Ci = R1.ex === "y" ? R2 : R1, fe = Ce.g, fi = Ci.f, Smp = Math.max(Math.round(W * 1.5), 600), dx = (x1 - x0) / Smp; let px = x0, pd = fi(px, fe(px));
+                    for (let s = 1; s <= Smp; s++) {
+                      const cx = x0 + s * dx, cy = fe(cx); if (!isFinite(cy)) { px = cx; pd = NaN; continue } const cd = fi(cx, cy);
+                      if (isFinite(pd) && isFinite(cd) && ((pd < 0 && cd >= 0) || (pd > 0 && cd <= 0) || Math.abs(cd) < 1e-11)) {
+                        let lo = px, hi = cx, dlo = pd, dhi = cd;
+                        for (let it = 0; it < 36; it++) { const m = (lo + hi) / 2, my = fe(m); if (!isFinite(my)) break; const dm = fi(m, my); if (Math.abs(dm) < 1e-10) { lo = hi = m; break } if ((dlo < 0 && dm > 0) || (dlo > 0 && dm < 0)) { hi = m; dhi = dm } else { lo = m; dlo = dm } }
+                        const root = (lo + hi) / 2, yr = fe(root); if (isFinite(yr) && Math.abs(fi(root, yr)) < .1) allPts.push([root, yr])
+                      } px = cx; pd = cd
+                    }
+                  } else if (R1.ex === "x" || R2.ex === "x") {
+                    const Ce = R1.ex === "x" ? R1 : R2, Ci = R1.ex === "x" ? R2 : R1, ge = Ce.g, fi = Ci.f, Smp = Math.max(Math.round(H * 1.5), 600), dy = (y1 - y0) / Smp; let py = y0, pd = fi(ge(py), py);
+                    for (let s = 1; s <= Smp; s++) {
+                      const cy = y0 + s * dy, cx = ge(cy); if (!isFinite(cx)) { py = cy; pd = NaN; continue } const cd = fi(cx, cy);
+                      if (isFinite(pd) && isFinite(cd) && ((pd < 0 && cd >= 0) || (pd > 0 && cd <= 0) || Math.abs(cd) < 1e-11)) {
+                        let lo = py, hi = cy, dlo = pd, dhi = cd;
+                        for (let it = 0; it < 36; it++) { const m = (lo + hi) / 2, mx = ge(m); if (!isFinite(mx)) break; const dm = fi(mx, m); if (Math.abs(dm) < 1e-10) { lo = hi = m; break } if ((dlo < 0 && dm > 0) || (dlo > 0 && dm < 0)) { hi = m; dhi = dm } else { lo = m; dlo = dm } }
+                        const root = (lo + hi) / 2, xr = ge(root); if (isFinite(xr) && Math.abs(fi(xr, root)) < .1) allPts.push([xr, root])
+                      } py = cy; pd = cd
+                    }
+                  } else if (C1.segs.length && C2.segs.length) {
+                    for (const [p1, p2] of C1.segs) for (const [p3, p4] of C2.segs) {
+                      const denom = (p4[1] - p3[1]) * (p2[0] - p1[0]) - (p4[0] - p3[0]) * (p2[1] - p1[1]);
+                      if (Math.abs(denom) > 1e-10) {
+                        const ua = ((p4[0] - p3[0]) * (p1[1] - p3[1]) - (p4[1] - p3[1]) * (p1[0] - p3[0])) / denom, ub = ((p2[0] - p1[0]) * (p1[1] - p3[1]) - (p2[1] - p1[1]) * (p1[0] - p3[0])) / denom;
+                        if (ua >= 0 && ua <= 1 && ub >= 0 && ub <= 1) allPts.push([p1[0] + ua * (p2[0] - p1[0]), p1[1] + ua * (p2[1] - p1[1])])
+                      }
+                    }
+                  }
+                }
+                const uniq = []; allPts.forEach(([x, y]) => { if (!isFinite(x) || !isFinite(y)) return; const sx = PX(x), sy = PY(y); if (sx < -20 || sx > W + 20 || sy < -20 || sy > H + 20) return; if (!uniq.some(([ux, uy]) => Math.hypot(PX(ux) - sx, PY(uy) - sy) < 8)) uniq.push([x, y]) });
+                uniq.forEach(([x, y]) => {
+                  const px = PX(x), py = PY(y);
+                  const isYaxis = Math.abs(x) < 1e-4;
+                  const isXaxis = Math.abs(y) < 1e-4;
+                  const dotCol = isYaxis ? "#ef4444" : isXaxis ? "#2563eb" : "#e4572e";
+                  const haloCol = isYaxis ? "rgba(239, 68, 68, 0.28)" : isXaxis ? "rgba(37, 99, 235, 0.28)" : "rgba(228, 87, 46, 0.22)";
+                  g.save();
+                  g.fillStyle = haloCol;
+                  g.beginPath();
+                  g.arc(px, py, 11, 0, TAU);
+                  g.fill();
+                  g.fillStyle = "#fff";
+                  g.beginPath();
+                  g.arc(px, py, 5.5, 0, TAU);
+                  g.fill();
+                  g.fillStyle = dotCol;
+                  g.strokeStyle = "#fff";
+                  g.lineWidth = 1.5;
+                  g.beginPath();
+                  g.arc(px, py, 4, 0, TAU);
+                  g.fill();
+                  g.stroke();
+                  if (uniq.length <= 15) {
+                    const txt = "(" + F(x) + ", " + F(y) + ")"; g.font = "bold 12px Inter,sans-serif"; const tw = g.measureText(txt).width, bx = px + 8, by = py - 8;
+                    g.fillStyle = "rgba(255,255,255,.94)"; g.strokeStyle = "rgba(22,41,59,.18)"; g.lineWidth = 1; g.beginPath();
+                    if (g.roundRect) g.roundRect(bx - 4, by - 12, tw + 8, 17, 4); else g.rect(bx - 4, by - 12, tw + 8, 17); g.fill(); g.stroke();
+                    g.fillStyle = "#16293b"; g.fillText(txt, bx, by);
+                  }
+                  g.restore()
+                });
+                if (uniq.length) out.push(`<div><b>Intersections &amp; Intercepts:</b> ${uniq.map(([x, y]) => "(" + F(x) + ", " + F(y) + ")").join(", ")}</div>`);
+                setStageBadge("");
+                $("out").innerHTML = out.join("") + `<div class="dim">Shaded = inequality holds. Dashed edge = strict (&lt; or &gt;). Halos = intercepts &amp; intersections.</div>`
+              }
+              const G2 = () => S.mode === "gr" || S.mode === "one" || (S.mode === "cart" && S.dv === "2") || (S.mode === "polar" && S.dv === "2") || (S.mode === "rev" && S.vw === "2") || (S.mode === "tri" && S.tv === "2");
+              let gq = 0; const qd = () => { if (!gq) gq = requestAnimationFrame(() => { gq = 0; try { S.mode === "gr" ? drawGr() : S.mode === "cart" ? drawCart() : S.mode === "polar" ? drawPolar() : S.mode === "tri" ? drawTri() : S.mode === "one" ? drawOne() : drawRev() } catch (_) { } }) };
+
+              function updateLockUI() {
+                const isLocked = !!S.lockedView;
+                if (c) {
+                  c.classList.toggle("view-locked", isLocked);
+                  c.style.touchAction = isLocked ? "pan-y" : "none";
+                }
+                const btnStage = $("btn-lock-view");
+                if (btnStage) {
+                  btnStage.setAttribute("aria-pressed", isLocked ? "true" : "false");
+                  btnStage.classList.toggle("locked", isLocked);
+                  btnStage.title = isLocked ? "Unlock camera view (enable rotation and zoom)" : "Lock camera view (freeze rotation and zoom)";
+                  const shackle = btnStage.querySelector(".lock-shackle");
+                  if (shackle) {
+                    shackle.setAttribute("d", isLocked ? "M8 11V7a4 4 0 0 1 8 0v4" : "M8 11V7a4 4 0 0 1 8 0v1");
+                  }
+                }
+              }
+
+              function toggleLockView() {
+                S.lockedView = !S.lockedView;
+                updateLockUI();
+                update();
+              }
+
+              c.addEventListener("pointerdown", e => {
+                if (S.lockedView) return;
+                if (is3D()) {
+                  cancelAnimationFrame(camAnim);
+                  PT.set(e.pointerId, [e.clientX, e.clientY]);
+                  drag = [e.clientX, e.clientY];
+                  c.setPointerCapture(e.pointerId);
+                  c.classList.add("grabbing");
+                  return;
+                }
+                if (!G2()) return;
+                PT.set(e.pointerId, [e.clientX, e.clientY]);
+                c.setPointerCapture(e.pointerId);
+                c.classList.add("grabbing");
+              });
+
+              c.addEventListener("pointermove", e => {
+                if (S.lockedView) return;
+                if (is3D()) {
+                  if (PT.has(e.pointerId)) PT.set(e.pointerId, [e.clientX, e.clientY]);
+                  if (PT.size >= 2) {
+                    const arr = [...PT.values()];
+                    const dist = Math.hypot(arr[0][0] - arr[1][0], arr[0][1] - arr[1][1]);
+                    if (lastPinchDist > 0 && dist > 0) {
+                      zoom3D = Math.max(0.25, Math.min(6, zoom3D * (dist / lastPinchDist)));
+                      qd();
+                    }
+                    lastPinchDist = dist;
+                    return;
+                  }
+                  if (!drag) return;
+                  yaw += (e.clientX - drag[0]) * 0.009;
+                  pit = Math.max(0.04, Math.min(1.53, pit + (e.clientY - drag[1]) * 0.009));
+                  drag = [e.clientX, e.clientY];
+                  qd();
+                  return;
+                }
+                if (!G2() || !PT.has(e.pointerId)) return;
+                const o = PT.get(e.pointerId), n = [e.clientX, e.clientY];
+                if (PT.size === 1) { V.cx -= (n[0] - o[0]) / V.s; V.cy -= (n[1] - o[1]) / V.s }
+                else if (PT.size === 2) { const q = [...PT].find(([id]) => id !== e.pointerId)[1], d0 = Math.hypot(o[0] - q[0], o[1] - q[1]), d1 = Math.hypot(n[0] - q[0], n[1] - q[1]); if (d0 > 0) V.s = Math.min(1e4, Math.max(1, V.s * d1 / d0)) }
+                PT.set(e.pointerId, n); qd()
+              });
+
+              ["pointerup", "pointercancel"].forEach(t => c.addEventListener(t, e => {
+                c.classList.remove("grabbing");
+                PT.delete(e.pointerId);
+                if (PT.size < 2) lastPinchDist = 0;
+                if (PT.size === 0) drag = null;
+              }));
+
+              c.addEventListener("wheel", e => {
+                if (S.lockedView) return;
+                if (is3D()) {
+                  e.preventDefault();
+                  cancelAnimationFrame(camAnim);
+                  zoom3D = Math.max(0.25, Math.min(6, zoom3D * Math.exp(-e.deltaY * 0.0015)));
+                  qd();
+                  return;
+                }
+                if (!G2()) return;
+                e.preventDefault();
+                const r = c.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, wx = (mx - W / 2) / V.s + V.cx, wy = V.cy - (my - H / 2) / V.s;
+                V.s = Math.min(1e4, Math.max(1, V.s * Math.exp(-e.deltaY * .0015)));
+                V.cx = wx - (mx - W / 2) / V.s;
+                V.cy = wy + (my - H / 2) / V.s;
+                qd();
+              }, { passive: false });
+
+              c.addEventListener("dblclick", () => {
+                if (S.lockedView) return;
+                if (is3D()) {
+                  tween3D(-0.7, 0.45, 1, 380);
+                } else if (G2()) {
+                  resetV();
+                  qd();
+                }
+              });
+
+              panel.addEventListener("click", e => {
+                if (S.mode !== "gr") return;
+                const t = e.target;
+                const curveDotBtn = t.closest(".graph-icon-badge.curve");
+                if (curveDotBtn) {
+                  const idx = +curveDotBtn.dataset.i;
+                  if (!isNaN(idx) && idx >= 0 && idx < S.eq.length) {
+                    if (!S.hiddenEq) S.hiddenEq = {};
+                    const isHidden = !S.hiddenEq[idx];
+                    S.hiddenEq[idx] = isHidden;
+                    const col = PAL[idx % PAL.length];
+                    curveDotBtn.classList.toggle("hidden-curve", isHidden);
+                    curveDotBtn.title = isHidden ? "Click to show graph" : "Click to hide graph";
+                    curveDotBtn.setAttribute("aria-label", (isHidden ? "Show" : "Hide") + " graph for equation " + (idx + 1));
+                    const card = curveDotBtn.closest(".graph-card");
+                    if (card) card.classList.toggle("is-hidden", isHidden);
+                    if (isHidden) {
+                      curveDotBtn.style.background = "transparent";
+                      curveDotBtn.style.border = `2.5px solid ${col}`;
+                      const path = curveDotBtn.querySelector("svg path");
+                      if (path) path.setAttribute("stroke", col);
+                      const svg = curveDotBtn.querySelector("svg");
+                      if (svg) svg.style.opacity = "0.45";
+                    } else {
+                      curveDotBtn.style.background = col;
+                      curveDotBtn.style.border = "none";
+                      const path = curveDotBtn.querySelector("svg path");
+                      if (path) path.setAttribute("stroke", "#ffffff");
+                      const svg = curveDotBtn.querySelector("svg");
+                      if (svg) svg.style.opacity = "1";
+                    }
+                    drawGr();
+                  }
+                  return;
+                }
+                const addSliderBtn = t.closest(".btn-add-slider");
+                if (addSliderBtn) {
+                  const v = addSliderBtn.dataset.var;
+                  if (v && !S.eq.some(q => new RegExp(`^\\s*${v}\\s*=`, "i").test(q))) {
+                    S.eq.push(`${v} = 1`);
+                  }
+                  eqRows();
+                  update();
+                  return;
+                }
+                const addAllBtn = t.closest(".btn-add-slider-all");
+                if (addAllBtn) {
+                  const vars = (addAllBtn.dataset.vars || "").split(",");
+                  vars.forEach(v => {
+                    v = v.trim();
+                    if (v && !S.eq.some(q => new RegExp(`^\\s*${v}\\s*=`, "i").test(q))) {
+                      S.eq.push(`${v} = 1`);
+                    }
+                  });
+                  eqRows();
+                  update();
+                  return;
+                }
+                const playBtn = t.closest(".slider-play-btn");
+                if (playBtn) {
+                  const v = playBtn.dataset.var;
+                  if (v && S.sliderMeta && S.sliderMeta[v]) {
+                    const meta = S.sliderMeta[v];
+                    meta.playing = !meta.playing;
+                    playBtn.classList.toggle("playing", meta.playing);
+                    playBtn.innerHTML = meta.playing
+                      ? `<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="4" width="4.5" height="16" rx="1.5"/><rect x="14.5" y="4" width="4.5" height="16" rx="1.5"/></svg>`
+                      : `<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>`;
+                    if (meta.playing && !sliderAnimId) {
+                      sliderAnimId = requestAnimationFrame(tickSliders);
+                    }
+                  }
+                  return;
+                }
+                const loopBtn = t.closest(".slider-loop-btn");
+                if (loopBtn) {
+                  const v = loopBtn.dataset.var;
+                  if (v && S.sliderMeta && S.sliderMeta[v]) {
+                    const meta = S.sliderMeta[v];
+                    meta.loop = meta.loop === "loop" ? "bounce" : "loop";
+                    loopBtn.textContent = meta.loop === "loop" ? "→" : "⇄";
+                    loopBtn.title = "Animation loop mode: " + meta.loop;
+                  }
+                  return;
+                }
+                if (t.id === "addeq") {
+                  eqNow();
+                  S.eq.push("");
+                  eqRows();
+                  const lastInp = $("e" + (S.eq.length - 1));
+                  if (lastInp) lastInp.focus();
+                  return;
+                }
+                if (t.id === "rst") {
+                  resetV();
+                  update();
+                  return;
+                }
+                const delBtn = t.closest(".graph-btn-delete") || (t.classList.contains("seg-x") ? t : null);
+                if (delBtn) {
+                  const idx = +delBtn.dataset.i;
+                  S.eq.splice(idx, 1);
+                  if (S.hiddenEq) {
+                    delete S.hiddenEq[idx];
+                    const newHidden = {};
+                    Object.keys(S.hiddenEq).forEach(k => {
+                      const ki = +k;
+                      if (ki > idx) newHidden[ki - 1] = S.hiddenEq[ki];
+                      else if (ki < idx) newHidden[ki] = S.hiddenEq[ki];
+                    });
+                    S.hiddenEq = newHidden;
+                  }
+                  eqRows();
+                  update();
+                  return;
+                }
+              });
+              const viewField = (id, b1, b2, l1 = "3D solid", l2 = "2D region") => `<div class="field"><label>View</label><div class="seg" id="${id}"><button type="button" data-v="${b1}">${l1}</button><button type="button" data-v="${b2}">${l2}</button></div></div>`;
+
+              function build(activeIdx = 0) {
+                cancelAnimationFrame(raf);
+                cancelSliderAnim();
+                V.k2 = "";
+                document.querySelectorAll("#tabs button").forEach(b => {
+                  const isAct = b.dataset.v === S.mode;
+                  b.setAttribute("aria-pressed", isAct ? "true" : "false");
+                  b.setAttribute("aria-selected", isAct ? "true" : "false");
+                });
+                if (S.mode === "gr") {
+                  c.style.touchAction = "none";
+                  resetV();
+                  panel.innerHTML = `<div id="eqs"></div><div class="two" style="grid-template-columns:1fr 1fr;gap:8px"><button type="button" class="btn" id="addeq">+ Equation</button><button type="button" class="btn" id="rst" style="background:var(--bg);color:var(--ink);border-color:var(--line)">Reset view</button></div><div class="hint" style="margin-top:10px">Type any equation or relation (e.g. y=mx+b, x=2ab). Undefined parameters will prompt slider creation automatically. Drag to pan, pinch or scroll to zoom.</div>`;
+                  eqRows();
+                  update();
+                  return;
+                }
+                c.style.touchAction = "none";
+                const list0 = getList();
+                const selItem = list0[activeIdx] || list0[0];
+                if (S.mode === "one") { panel.innerHTML = `<div class="field"><label for="quick-ex">Quick examples</label>${pills(list0, activeIdx)}</div>${row("x from … to  (a, b)", 1, "0", "2")}${row("Top f(x)  and  bottom g(x)", 3, "x^2", "0")}<div class="field"><label>Sum type</label><div class="seg" id="mt"><button type="button" data-v="left">Left</button><button type="button" data-v="mid">Mid</button><button type="button" data-v="right">Right</button><button type="button" data-v="trap">Trap</button></div></div><div class="field"><div class="slider-header"><label for="n">Pieces</label><span class="slider-val" id="nv">10</span></div><input type="range" id="n" min="1" max="60" value="10"></div><div class="hint">Type f(x) as the top curve and g(x) as the bottom curve (use 0 for the x-axis). Drag to pan, pinch or scroll to zoom.</div>`; update(); return }
+                const sl = t => `<div class="field"><div class="slider-header"><label for="n">${t}</label><span class="slider-val" id="nv">14</span></div><input type="range" id="n" min="3" max="40" value="14"></div>`;
+                panel.innerHTML = S.mode === "polar" ? `<div class="field"><label for="quick-ex">Quick examples</label>${pills(list0, activeIdx)}</div><div id="cf">${cfP()}</div>${viewField("dv", "3", "2")}${sl("Wedges")}`
+                  : S.mode === "tri" ? `<div class="field"><label>Coordinate system</label><div class="seg" id="sys"><button type="button" data-v="cart">Cartesian</button><button type="button" data-v="cyl">Cylindrical</button><button type="button" data-v="sph">Spherical</button></div></div><div class="field"><label for="quick-ex">Quick examples</label>${pills(list0, activeIdx)}</div><div id="cf">${fld(S.sys === "cyl" ? "f(r, θ, z) [use t for θ]" : S.sys === "sph" ? "f(ρ, θ, φ) [use p for ρ, t for θ, phi for φ]" : "f(x, y, z)", "c0", S.fxyz || "1", "e.g. 1, x+y+z, x^2+y^2+z^2") + cf3()}</div>${viewField("tv", "3", "2", "3D solid", "2D projection")}<div class="field" id="pl-field"${S.tv === "2" ? "" : ' style="display:none"'}><label>Projection plane</label><div class="seg" id="pl"><button type="button" data-v="xy">xy</button><button type="button" data-v="xz">xz</button><button type="button" data-v="yz">yz</button></div></div>`
+                    : S.mode === "rev" ? `<div class="field"><label for="quick-ex">Quick examples</label>${pills(list0, activeIdx)}</div><div id="cf">${cfR()}</div><div class="field"><label>Revolve about</label><div class="seg" id="ax"><button type="button" data-v="x">x-axis</button><button type="button" data-v="y">y-axis</button></div></div><div class="field"><div class="slider-header"><label for="ang">Sweep angle</label><span class="slider-val" id="angv">360°</span></div><input type="range" id="ang" min="0" max="360" value="360"></div>${viewField("vw", "3", "2", "3D solid", "2D graph")}<button type="button" class="btn" id="play">Play revolution</button>`
+                      : S.mode === "rev" ? `<div class="field"><label for="quick-ex">Quick examples</label>${pills(list0, activeIdx)}</div><div id="cf">${cfR()}</div><div class="field"><label>Revolve about</label><div class="seg" id="ax"><button type="button" data-v="x">y = c (x-axis)</button><button type="button" data-v="y">x = c (y-axis)</button></div></div><div class="field"><label for="axc" id="axc-lbl">${S.ax === "y" ? "Axis line x = c (0 for y-axis)" : "Axis line y = c (0 for x-axis)"}</label><input id="axc" inputmode="none" value="0" placeholder="0" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Axis of revolution constant"></div><div class="field"><div class="slider-header"><label for="ang">Sweep angle</label><span class="slider-val" id="angv">360°</span></div><input type="range" id="ang" min="0" max="360" value="360"></div>${viewField("vw", "3", "2", "3D solid", "2D graph")}<button type="button" class="btn" id="play">Play revolution</button>`
+                        : `<div class="field"><label for="quick-ex">Quick examples</label>${pills(list0, activeIdx)}</div><div id="cf">${cfC()}</div>${viewField("dv", "3", "2")}<div class="field"><label>Order of integration</label><div class="seg" id="ord"><button type="button" data-v="I">dy dx</button><button type="button" data-v="II">dx dy</button></div></div>${sl("Strips")}`;
+                if (selItem && selItem.v) selItem.v.forEach((v, i) => { const el = $("c" + (i + 1)); if (el) el.value = v });
+                if ($("c0")) $("c0").value = S.mode === "cart" ? (S.fxy !== undefined ? S.fxy : "1") : S.mode === "polar" ? (S.frt !== undefined ? S.frt : "1") : (S.fxyz !== undefined ? S.fxyz : "1");
+                if (selItem && selItem.ax) S.ax = selItem.ax;
+                update()
+              }
+              function update() {
+                if ($("nv") && $("n")) $("nv").textContent = $("n").value;
+                if ($("axc-lbl")) $("axc-lbl").textContent = S.ax === "y" ? "Axis line x = c (0 for y-axis)" : "Axis line y = c (0 for x-axis)";
+                panel.querySelectorAll(".seg button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === (b.parentElement.id === "rev-var" ? S.revVar : b.parentElement.id === "ord" ? S.ord : b.parentElement.id === "ax" ? S.ax : b.parentElement.id === "vw" ? S.vw : b.parentElement.id === "dv" ? S.dv : b.parentElement.id === "mt" ? S.mt : b.parentElement.id === "sys" ? S.sys : b.parentElement.id === "tv" ? S.tv : b.parentElement.id === "pl" ? S.pl : S.mode)));
+                const ov = $("stage-overlay");
+                if (ov) ov.hidden = false;
+                const badge = $("stage-mode-badge");
+                if (badge) {
+                  if (S.mode === "cart") badge.textContent = S.dv === "2" ? "2D Region" : "3D Surface";
+                  else if (S.mode === "polar") badge.textContent = S.dv === "2" ? "2D Polar" : "3D Polar";
+                  else if (S.mode === "tri") badge.textContent = S.tv === "2" ? `${S.pl.toUpperCase()} Proj` : "3D Solid";
+                  else if (S.mode === "rev") badge.textContent = S.vw === "2" ? "2D Region" : "3D Solid";
+                  else if (S.mode === "gr") badge.textContent = "2D Curves";
+                  else badge.textContent = "Visualizer";
+                }
+                updateLockUI();
+                try { if (S.mode === "cart") drawCart(); else if (S.mode === "polar") drawPolar(); else if (S.mode === "tri") drawTri(); else if (S.mode === "rev") drawRev(); else if (S.mode === "gr") drawGr(); else if (S.mode === "one") drawOne(); } catch (e) { setStageBadge(""); $("out").innerHTML = `<div style="color:#b42318">${esc(e.message)}</div>` }
+              }
+              panel.addEventListener("click", e => {
+                if (e.target.id === "play") { play(); return }
+                if (e.target.classList.contains("del-pill")) {
+                  e.stopPropagation();
+                  const delIdx = +e.target.dataset.del;
+                  const baseLen = S.mode === "cart" ? CR.length : S.mode === "polar" ? PR.length : S.mode === "tri" ? (CT[S.sys] || []).length : S.mode === "rev" ? EX.length : 5;
+                  delCustom(S.mode, delIdx - baseLen);
+                  build(0);
+                  return;
+                }
+                const pill = e.target.closest(".pill");
+                if (pill) {
+                  const idx = +pill.dataset.i;
+                  pill.parentElement.querySelectorAll(".pill").forEach(p => p.setAttribute("aria-pressed", p === pill));
+                  const item = getList()[idx];
+                  if (item && item.v) {
+                    item.v.forEach((v, i) => { const el = $("c" + (i + 1)); if (el) el.value = v });
+                    if (item.ax) S.ax = item.ax;
+                  }
+                  if (S.mode === "rev") {
+                    if ($("c5")) $("c5").value = (item.v && item.v[4]) || "";
+                    if ($("c6")) $("c6").value = (item.v && item.v[5]) || "";
+                    if ($("axc")) $("axc").value = item.axc !== undefined ? String(item.axc) : "0";
+                    if ($("ang")) {
+                      $("ang").value = 0;
+                      if ($("angv")) $("angv").textContent = "0°";
+                    }
+                  }
+                  update();
+                  return;
+                }
+                const b = e.target.closest(".seg button"); if (!b) return;
+                if (b.parentElement.id === "rev-var") {
+                  S.revVar = b.dataset.v;
+                  S.ax = S.revVar === "y" ? "y" : "x";
+                  const cf = $("cf"); if (cf) cf.innerHTML = cfR();
+                  if ($("axc")) $("axc").value = "0";
+                  if (S.revVar === "y") { $("c1").value = "0"; $("c2").value = "4"; $("c3").value = "0"; $("c4").value = "2*sqrt(y)"; if ($("c5")) $("c5").value = ""; if ($("c6")) $("c6").value = ""; }
+                  else { $("c1").value = "0"; $("c2").value = "4"; $("c3").value = "0"; $("c4").value = "sqrt(x)"; if ($("c5")) $("c5").value = ""; if ($("c6")) $("c6").value = ""; }
+                  update();
+                  return;
+                }
+                if (b.parentElement.id === "ord") S.ord = b.dataset.v;
+                else if (b.parentElement.id === "ax") S.ax = b.dataset.v;
+                else if (b.parentElement.id === "mt") S.mt = b.dataset.v;
+                else if (b.parentElement.id === "vw") { S.vw = b.dataset.v; V.k2 = "" }
+                else if (b.parentElement.id === "dv") { S.dv = b.dataset.v; V.k2 = "" }
+                else if (b.parentElement.id === "sys") { S.sys = b.dataset.v; info = {}; build(0); return }
+                else if (b.parentElement.id === "tv") {
+                  S.tv = b.dataset.v;
+                  V.k2 = "";
+                  const plField = $("pl-field");
+                  if (plField) plField.style.display = S.tv === "2" ? "" : "none";
+                }
+                else if (b.parentElement.id === "pl") {
+                  S.pl = b.dataset.v;
+                  V.k2 = "";
+                }
+                update()
+              });
+              panel.addEventListener("input", e => {
+                if (e.target.id === "quick-ex") { if (e.target.value !== "custom" && e.target.value !== "") applyQuickEx(+e.target.value); return; }
+                if (e.target.id === "c0") {
+                  if (S.mode === "cart") S.fxy = e.target.value;
+                  else if (S.mode === "polar") S.frt = e.target.value;
+                  else if (S.mode === "tri") S.fxyz = e.target.value;
+                }
+                if (/^c[0-6]$/.test(e.target.id)) {
+                  if (/^c[0-6]$/.test(e.target.id) || e.target.id === "axc") {
+                    const qex = $("quick-ex"); if (qex) qex.value = "custom"; panel.querySelectorAll(".pill").forEach(p => p.setAttribute("aria-pressed", "false"));
+                  }
+                  if (S.mode === "gr") {
+                    if (e.target.classList.contains("graph-slider-range")) {
+                      const v = e.target.dataset.var;
+                      const idx = +e.target.dataset.i;
+                      const val = parseFloat(e.target.value);
+                      if (v && S.sliderMeta && S.sliderMeta[v]) {
+                        S.sliderMeta[v].val = val;
+                        S.eq[idx] = `${v} = ${val}`;
+                        const valInput = panel.querySelector(`.slider-num-val[data-var="${v}"]`);
+                        if (valInput) valInput.value = val;
+                        drawGr();
+                      }
+                      return;
+                    }
+                    if (e.target.classList.contains("slider-num-val")) {
+                      const v = e.target.dataset.var;
+                      const idx = +e.target.dataset.i;
+                      const val = parseFloat(e.target.value);
+                      if (v && isFinite(val) && S.sliderMeta && S.sliderMeta[v]) {
+                        S.sliderMeta[v].val = val;
+                        S.eq[idx] = `${v} = ${val}`;
+                        const range = panel.querySelector(`.graph-slider-range[data-var="${v}"]`);
+                        if (range) range.value = val;
+                        drawGr();
+                      }
+                      return;
+                    }
+                    if (e.target.classList.contains("slider-min")) {
+                      const v = e.target.dataset.var;
+                      const val = parseFloat(e.target.value);
+                      if (v && isFinite(val) && S.sliderMeta && S.sliderMeta[v]) {
+                        S.sliderMeta[v].min = val;
+                        const range = panel.querySelector(`.graph-slider-range[data-var="${v}"]`);
+                        if (range) range.min = val;
+                      }
+                      return;
+                    }
+                    if (e.target.classList.contains("slider-max")) {
+                      const v = e.target.dataset.var;
+                      const val = parseFloat(e.target.value);
+                      if (v && isFinite(val) && S.sliderMeta && S.sliderMeta[v]) {
+                        S.sliderMeta[v].max = val;
+                        const range = panel.querySelector(`.graph-slider-range[data-var="${v}"]`);
+                        if (range) range.max = val;
+                      }
+                      return;
+                    }
+                    if (e.target.classList.contains("graph-eq-input") || e.target.classList.contains("eq")) {
+                      const idx = +e.target.dataset.i;
+                      S.eq[idx] = e.target.value;
+                      const card = e.target.closest(".graph-card");
+                      if (card) {
+                        const definedVars = getDefinedVars();
+                        const unparams = getUndefinedParams(e.target.value, definedVars);
+                        card.classList.toggle("has-warning", unparams.length > 0);
+                        const iconBadge = card.querySelector(".graph-icon-badge");
+                        let sliderBox = card.querySelector(".add-slider-box");
+                        let evalBadge = card.querySelector(".graph-eval-badge");
+                        if (unparams.length > 0) {
+                          if (evalBadge) evalBadge.remove();
+                          if (iconBadge) {
+                            iconBadge.className = "graph-icon-badge warning";
+                            iconBadge.title = "Undefined parameters: " + unparams.join(", ");
+                            iconBadge.style.background = "";
+                            iconBadge.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`;
+                          }
+                          const boxHtml = `<span class="add-slider-label">add slider:</span>${unparams.map(p => `<button type="button" class="btn-add-slider" data-var="${p}"><i>${p}</i></button>`).join(" ")}${unparams.length > 1 ? `<button type="button" class="btn-add-slider-all" data-vars="${unparams.join(",")}">all</button>` : ""}`;
+                          if (!sliderBox) {
+                            sliderBox = document.createElement("div");
+                            sliderBox.className = "add-slider-box";
+                            sliderBox.dataset.i = idx;
+                            card.appendChild(sliderBox);
+                          }
+                          sliderBox.innerHTML = boxHtml;
+                        } else {
+                          if (sliderBox) sliderBox.remove();
+                          if (iconBadge) {
+                            const col = PAL[idx % PAL.length];
+                            const isHidden = !!(S.hiddenEq && S.hiddenEq[idx]);
+                            iconBadge.className = "graph-icon-badge curve" + (isHidden ? " hidden-curve" : "");
+                            iconBadge.dataset.i = idx;
+                            iconBadge.title = isHidden ? "Click to show graph" : "Click to hide graph";
+                            iconBadge.setAttribute("aria-label", (isHidden ? "Show" : "Hide") + " graph for equation " + (idx + 1));
+                            if (isHidden) {
+                              iconBadge.style.background = "transparent";
+                              iconBadge.style.border = `2.5px solid ${col}`;
+                              iconBadge.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="${col}" stroke-width="2.8" stroke-linecap="round" style="opacity:0.45;"><path d="M4 14c3-6 5-6 8 0s5 6 8 0"/></svg>`;
+                            } else {
+                              iconBadge.style.background = col;
+                              iconBadge.style.border = "none";
+                              iconBadge.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round"><path d="M4 14c3-6 5-6 8 0s5 6 8 0"/></svg>`;
+                            }
+                          }
+                          try {
+                            const rObj = rel(e.target.value, definedVars);
+                            if (rObj && rObj.evalConst !== null && rObj.evalConst !== undefined) {
+                              if (!evalBadge) {
+                                evalBadge = document.createElement("span");
+                                evalBadge.className = "graph-eval-badge";
+                                e.target.insertAdjacentElement("afterend", evalBadge);
+                              }
+                              evalBadge.textContent = `= ${rObj.evalConst}`;
+                              evalBadge.title = "Calculated value";
+                            } else if (evalBadge) {
+                              evalBadge.remove();
+                            }
+                          } catch (_) {
+                            if (evalBadge) evalBadge.remove();
+                          }
+                        }
+                      }
+                      drawGr();
+                      return;
+                    }
+                  }
+                });
+              panel.addEventListener("input", update);
+              const VALID_MODES = ["cart", "polar", "tri", "rev", "gr", "one"];
+              function switchTab(mode, push = true) {
+                if (!VALID_MODES.includes(mode)) mode = "cart";
+                if (S.mode === mode) return;
+                cancelSliderAnim();
+                S.mode = mode;
+                if (S.mode === "rev") S.vw = "3";
+                if (push) {
+                  try { history.pushState({ mode: S.mode }, "", "#" + S.mode); } catch (_) { }
+                }
+                build();
+              }
+              $("tabs").addEventListener("click", e => { const b = e.target.closest("button"); if (b && b.dataset.v) switchTab(b.dataset.v, true) });
+              let rz; window.addEventListener("resize", () => {
+                clearTimeout(rz);
+                rz = setTimeout(() => {
+                  let savedSp = null;
+                  try { savedSp = localStorage.getItem("calc_studio_smartpanel"); } catch (_) { }
+                  if (savedSp === null && typeof isWidescreenDisplay === "function") {
+                    if (isWidescreenDisplay() && !isSmartPanelActive()) {
+                      setSmartPanelMode(true, false);
+                    } else if (!isWidescreenDisplay() && isSmartPanelActive()) {
+                      setSmartPanelMode(false, false);
+                    }
+                  }
+                  size();
+                  update();
+                }, 80);
+              });
+              const KP = { mode: "math", shift: false, funcsOpen: false, sound: false, native: false };
+              const kp = $("kp");
+              let lastIn = null;
+              let audioCtx = null;
+
+              function playClick(freq = 600) {
+                if (!KP.sound) return;
+                try {
+                  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                  if (audioCtx.state === "suspended") audioCtx.resume();
+                  const osc = audioCtx.createOscillator();
+                  const g = audioCtx.createGain();
+                  osc.connect(g);
+                  g.connect(audioCtx.destination);
+                  osc.type = "sine";
+                  osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+                  osc.frequency.exponentialRampToValueAtTime(freq * 0.5, audioCtx.currentTime + 0.035);
+                  g.gain.setValueAtTime(0.04, audioCtx.currentTime);
+                  g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.035);
+                  osc.start();
+                  osc.stop(audioCtx.currentTime + 0.035);
+                } catch (_) { }
+              }
+
+              const ICON_BS = '<svg width="22" height="15" viewBox="0 0 24 16" fill="currentColor"><path d="M7 1h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-1.41-.59L.29 9.12a1.6 1.6 0 0 1 0-2.24l5.3-5.29A2 2 0 0 1 7 1zm7 3.59L11.59 7 14 9.41 12.59 10.82 10.18 8.41 7.77 10.82 6.36 9.41 8.77 7 6.36 4.59 7.77 3.18l2.41 2.41 2.41-2.41L14 4.59z"/></svg>';
+              const ICON_ENTER = '<svg width="20" height="16" viewBox="0 0 24 18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 3v7a4 4 0 0 1-4 4H4"/><polyline points="9 9 4 14 9 19"/></svg>';
+              const ICON_LEFT = '<svg width="18" height="14" viewBox="0 0 24 16" fill="currentColor"><path d="M22 7H5.41l4.3-4.29L8.29 1.29.59 9l7.7 7.71 1.42-1.42-4.3-4.29H22V7z"/></svg>';
+              const ICON_RIGHT = '<svg width="18" height="14" viewBox="0 0 24 16" fill="currentColor"><path d="M2 9h16.59l-4.3 4.29 1.42 1.42 7.7-7.71-7.7-7.71-1.42 1.42 4.3 4.29H2V9z"/></svg>';
+              const ICON_AUDIO = '<svg width="18" height="16" viewBox="0 0 24 20" fill="currentColor"><path d="M3 8v8h4l5 4V4L7 8H3zm13.5 4c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 2.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>';
+              const ICON_SHIFT = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3l8 9h-5v9h-6v-9H4z"/></svg>';
+
+              function getMathRows() {
+                return [
+                  [
+                    { h: "<i>x</i>", v: "x", c: "k-math" },
+                    { h: "<i>y</i>", v: "y", c: "k-math" },
+                    { h: "<i>a</i><sup>2</sup>", v: "^2", c: "k-math" },
+                    { h: "<i>a</i><sup><i>b</i></sup>", v: "^", c: "k-math" },
+                    { h: "7", v: "7", c: "k-num" },
+                    { h: "8", v: "8", c: "k-num" },
+                    { h: "9", v: "9", c: "k-num" },
+                    { h: "÷", v: "/", c: "k-tool" },
+                    { h: "funcs", c: "k-funcs k-span2" + (KP.funcsOpen ? " active" : ""), act: "funcs" }
+                  ],
+                  [
+                    { h: "(", v: "(", c: "k-tool" },
+                    { h: ")", v: ")", c: "k-tool" },
+                    { h: "&lt;", v: "<", c: "k-tool" },
+                    { h: "&gt;", v: ">", c: "k-tool" },
+                    { h: "4", v: "4", c: "k-num" },
+                    { h: "5", v: "5", c: "k-num" },
+                    { h: "6", v: "6", c: "k-num" },
+                    { h: "×", v: "*", c: "k-tool" },
+                    { h: ICON_LEFT, c: "k-nav", act: "L" },
+                    { h: ICON_RIGHT, c: "k-nav", act: "R" }
+                  ],
+                  [
+                    { h: "|<i>a</i>|", v: "abs()", o: 1, c: "k-math" },
+                    { h: ",", v: ",", c: "k-tool" },
+                    { h: "≤", v: "<=", c: "k-tool" },
+                    { h: "≥", v: ">=", c: "k-tool" },
+                    { h: "1", v: "1", c: "k-num" },
+                    { h: "2", v: "2", c: "k-num" },
+                    { h: "3", v: "3", c: "k-num" },
+                    { h: "−", v: "-", c: "k-tool" },
+                    { h: ICON_BS, c: "k-bs k-span2", act: "bs" }
+                  ],
+                  [
+                    { h: "ABC", c: "k-mode", act: "abc" },
+                    { h: "<i>e</i>", v: "e", c: "k-math" },
+                    { h: "√", v: "sqrt()", o: 1, c: "k-tool" },
+                    { h: "<i>π</i>", v: "pi", c: "k-math" },
+                    { h: "0", v: "0", c: "k-num" },
+                    { h: ".", v: ".", c: "k-num" },
+                    { h: "=", v: "=", c: "k-tool" },
+                    { h: "+", v: "+", c: "k-tool" },
+                    { h: ICON_ENTER, c: "k-enter k-span2", act: "enter" }
+                  ]
+                ];
+              }
+
+              function getAbcRows() {
+                const letters1 = ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"];
+                const letters2 = ["a", "s", "d", "f", "g", "h", "j", "k", "l", "θ"];
+                const letters3 = ["z", "x", "c", "v", "b", "n", "m"];
+                return [
+                  letters1.map(ch => {
+                    const l = KP.shift ? ch.toUpperCase() : ch;
+                    return { h: "<i>" + l + "</i>", v: l, c: "k-letter" };
+                  }),
+                  letters2.map(ch => {
+                    if (ch === "θ") return { h: "<i>θ</i>", v: "θ", c: "k-letter" };
+                    const l = KP.shift ? ch.toUpperCase() : ch;
+                    return { h: "<i>" + l + "</i>", v: l, c: "k-letter" };
+                  }),
+                  [
+                    { h: ICON_SHIFT, c: "k-shift k-span1-5" + (KP.shift ? " active" : ""), act: "shift" },
+                    ...letters3.map(ch => {
+                      const l = KP.shift ? ch.toUpperCase() : ch;
+                      return { h: "<i>" + l + "</i>", v: l, c: "k-letter" };
+                    }),
+                    { h: ICON_BS, c: "k-bs k-span1-5", act: "bs" }
+                  ],
+                  [
+                    { h: "1 2 3", c: "k-mode k-span1-5", act: "123" },
+                    { h: "<i>a</i><sub><i>b</i></sub>", v: "_", c: "k-tool" },
+                    { h: "! <sup>%</sup>", v: "!", c: "k-tool" },
+                    { h: "[ ]", v: "[]", o: 1, c: "k-tool" },
+                    { h: "{ }", v: "{}", o: 1, c: "k-tool" },
+                    { h: "~ <sup>:</sup>", v: ":", c: "k-tool" },
+                    { h: ", <sup>'</sup>", v: ",", c: "k-tool" },
+                    { h: ICON_ENTER, c: "k-enter k-span1-5", act: "enter" }
+                  ]
+                ];
+              }
+
+              function renderKp() {
+                let popHtml = "";
+                if (KP.funcsOpen) {
+                  popHtml = `
       <div class="kp-popover" role="dialog" aria-label="Functions menu">
         <div class="kp-popover-arrow"></div>
         <div class="kp-pop-sec">
@@ -3147,551 +3394,551 @@ function renderKp() {
         </div>
       </div>
     `;
-  }
+                }
 
-  const rows = KP.mode === "abc" ? getAbcRows() : getMathRows();
-  let rowsHtml = '<div class="kp-rows">';
-  rows.forEach(row => {
-    rowsHtml += '<div class="kp-row">';
-    row.forEach(k => {
-      const cls = k.c || "";
-      const act = k.act ? ` data-act="${k.act}"` : "";
-      const val = k.v ? ` data-val="${esc(k.v)}"` : "";
-      const off = k.o ? ` data-off="${k.o}"` : "";
-      rowsHtml += `<button type="button" class="${cls}"${act}${val}${off}>${k.h}</button>`;
-    });
-    rowsHtml += '</div>';
-  });
-  rowsHtml += '</div>';
+                const rows = KP.mode === "abc" ? getAbcRows() : getMathRows();
+                let rowsHtml = '<div class="kp-rows">';
+                rows.forEach(row => {
+                  rowsHtml += '<div class="kp-row">';
+                  row.forEach(k => {
+                    const cls = k.c || "";
+                    const act = k.act ? ` data-act="${k.act}"` : "";
+                    const val = k.v ? ` data-val="${esc(k.v)}"` : "";
+                    const off = k.o ? ` data-off="${k.o}"` : "";
+                    rowsHtml += `<button type="button" class="${cls}"${act}${val}${off}>${k.h}</button>`;
+                  });
+                  rowsHtml += '</div>';
+                });
+                rowsHtml += '</div>';
 
-  kp.innerHTML = popHtml + rowsHtml;
-  if (!kp.hidden) document.body.style.paddingBottom = kp.offsetHeight + "px";
-}
+                kp.innerHTML = popHtml + rowsHtml;
+                if (!kp.hidden) document.body.style.paddingBottom = kp.offsetHeight + "px";
+              }
 
-let kpActive = false;
-function showKp() {
-  if (kp.hidden) {
-    kp.hidden = false;
-    document.body.style.paddingBottom = kp.offsetHeight + "px";
-    if (!kpActive) {
-      kpActive = true;
-      try { history.pushState({ mode: S.mode, kp: true }, ""); } catch (_) { }
-      if (lastIn) {
-        try { lastIn.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch (_) { }
-      }
-    }
-  }
-}
-function hideKp() {
-  if (!kp.hidden) {
-    kp.hidden = true;
-    KP.funcsOpen = false;
-    document.body.style.paddingBottom = "";
-    if (kpActive) {
-      kpActive = false;
-      try { history.back(); } catch (_) { }
-    }
-  }
-}
+              let kpActive = false;
+              function showKp() {
+                if (kp.hidden) {
+                  kp.hidden = false;
+                  document.body.style.paddingBottom = kp.offsetHeight + "px";
+                  if (!kpActive) {
+                    kpActive = true;
+                    try { history.pushState({ mode: S.mode, kp: true }, ""); } catch (_) { }
+                    if (lastIn) {
+                      try { lastIn.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch (_) { }
+                    }
+                  }
+                }
+              }
+              function hideKp() {
+                if (!kp.hidden) {
+                  kp.hidden = true;
+                  KP.funcsOpen = false;
+                  document.body.style.paddingBottom = "";
+                  if (kpActive) {
+                    kpActive = false;
+                    try { history.back(); } catch (_) { }
+                  }
+                }
+              }
 
-function kpInsert(text, offset = 0) {
-  const i = lastIn;
-  if (!i) return;
-  const s = i.selectionStart == null ? i.value.length : i.selectionStart;
-  const e = i.selectionEnd == null ? s : i.selectionEnd;
-  i.setRangeText(text, s, e, "end");
-  if (offset > 0) {
-    const p = Math.max(0, i.selectionStart - offset);
-    i.setSelectionRange(p, p);
-  }
-  i.dispatchEvent(new Event("input", { bubbles: true }));
-  playClick(620);
-}
+              function kpInsert(text, offset = 0) {
+                const i = lastIn;
+                if (!i) return;
+                const s = i.selectionStart == null ? i.value.length : i.selectionStart;
+                const e = i.selectionEnd == null ? s : i.selectionEnd;
+                i.setRangeText(text, s, e, "end");
+                if (offset > 0) {
+                  const p = Math.max(0, i.selectionStart - offset);
+                  i.setSelectionRange(p, p);
+                }
+                i.dispatchEvent(new Event("input", { bubbles: true }));
+                playClick(620);
+              }
 
-function kpHandleButton(b) {
-  const act = b.dataset.act;
-  const val = b.dataset.val;
-  const off = b.dataset.off ? +b.dataset.off : 0;
-  const fn = b.dataset.fn;
-  const ins = b.dataset.ins;
+              function kpHandleButton(b) {
+                const act = b.dataset.act;
+                const val = b.dataset.val;
+                const off = b.dataset.off ? +b.dataset.off : 0;
+                const fn = b.dataset.fn;
+                const ins = b.dataset.ins;
 
-  if (fn) {
-    const fnOff = b.dataset.off ? +b.dataset.off : 1;
-    const args = b.dataset.args || "()";
-    kpInsert(fn + args, fnOff);
-    KP.funcsOpen = false;
-    renderKp();
-    return;
-  }
-  if (ins) {
-    const insOff = b.dataset.off ? +b.dataset.off : 0;
-    kpInsert(ins, insOff);
-    KP.funcsOpen = false;
-    renderKp();
-  }
-  if (act) {
-    if (act === "funcs") {
-      KP.funcsOpen = !KP.funcsOpen;
-      playClick(500);
-      renderKp();
-      return;
-    }
-    if (act === "abc") {
-      KP.mode = "abc";
-      KP.funcsOpen = false;
-      playClick(500);
-      renderKp();
-      return;
-    }
-    if (act === "123") {
-      KP.mode = "math";
-      KP.funcsOpen = false;
-      playClick(500);
-      renderKp();
-      return;
-    }
-    if (act === "shift") {
-      KP.shift = !KP.shift;
-      playClick(550);
-      renderKp();
-      return;
-    }
-    if (act === "audio") {
-      KP.sound = !KP.sound;
-      playClick(KP.sound ? 880 : 300);
-      if (KP.sound && lastIn && lastIn.value && "speechSynthesis" in window) {
-        try {
-          const u = new SpeechSynthesisUtterance(lastIn.value);
-          u.rate = 1.1;
-          window.speechSynthesis.speak(u);
-        } catch (_) { }
-      }
-      renderKp();
-      return;
-    }
-    if (act === "bs") {
-      const i = lastIn;
-      if (!i) return;
-      let s = i.selectionStart == null ? i.value.length : i.selectionStart;
-      let e = i.selectionEnd == null ? s : i.selectionEnd;
-      if (s !== e) {
-        i.setRangeText("", s, e, "end");
-      } else if (s > 0) {
-        i.setRangeText("", s - 1, s, "end");
-      }
-      i.dispatchEvent(new Event("input", { bubbles: true }));
-      playClick(380);
-      return;
-    }
-    if (act === "L") {
-      const i = lastIn;
-      if (!i) return;
-      const p = Math.max(0, (i.selectionStart ?? i.value.length) - 1);
-      i.setSelectionRange(p, p);
-      playClick(450);
-      return;
-    }
-    if (act === "R") {
-      const i = lastIn;
-      if (!i) return;
-      const p = Math.min(i.value.length, (i.selectionEnd ?? i.value.length) + 1);
-      i.setSelectionRange(p, p);
-      playClick(450);
-      return;
-    }
-    if (act === "enter") {
-      playClick(800);
-      const inputs = Array.from(panel.querySelectorAll("input[type='text'], input:not([type])"));
-      const idx = inputs.indexOf(lastIn);
-      if (idx !== -1 && idx < inputs.length - 1) {
-        inputs[idx + 1].focus();
-      } else {
-        if (lastIn) {
-          lastIn.dispatchEvent(new Event("change", { bubbles: true }));
-          lastIn.blur();
-        }
-        hideKp();
-      }
-      return;
-    }
-  }
+                if (fn) {
+                  const fnOff = b.dataset.off ? +b.dataset.off : 1;
+                  const args = b.dataset.args || "()";
+                  kpInsert(fn + args, fnOff);
+                  KP.funcsOpen = false;
+                  renderKp();
+                  return;
+                }
+                if (ins) {
+                  const insOff = b.dataset.off ? +b.dataset.off : 0;
+                  kpInsert(ins, insOff);
+                  KP.funcsOpen = false;
+                  renderKp();
+                }
+                if (act) {
+                  if (act === "funcs") {
+                    KP.funcsOpen = !KP.funcsOpen;
+                    playClick(500);
+                    renderKp();
+                    return;
+                  }
+                  if (act === "abc") {
+                    KP.mode = "abc";
+                    KP.funcsOpen = false;
+                    playClick(500);
+                    renderKp();
+                    return;
+                  }
+                  if (act === "123") {
+                    KP.mode = "math";
+                    KP.funcsOpen = false;
+                    playClick(500);
+                    renderKp();
+                    return;
+                  }
+                  if (act === "shift") {
+                    KP.shift = !KP.shift;
+                    playClick(550);
+                    renderKp();
+                    return;
+                  }
+                  if (act === "audio") {
+                    KP.sound = !KP.sound;
+                    playClick(KP.sound ? 880 : 300);
+                    if (KP.sound && lastIn && lastIn.value && "speechSynthesis" in window) {
+                      try {
+                        const u = new SpeechSynthesisUtterance(lastIn.value);
+                        u.rate = 1.1;
+                        window.speechSynthesis.speak(u);
+                      } catch (_) { }
+                    }
+                    renderKp();
+                    return;
+                  }
+                  if (act === "bs") {
+                    const i = lastIn;
+                    if (!i) return;
+                    let s = i.selectionStart == null ? i.value.length : i.selectionStart;
+                    let e = i.selectionEnd == null ? s : i.selectionEnd;
+                    if (s !== e) {
+                      i.setRangeText("", s, e, "end");
+                    } else if (s > 0) {
+                      i.setRangeText("", s - 1, s, "end");
+                    }
+                    i.dispatchEvent(new Event("input", { bubbles: true }));
+                    playClick(380);
+                    return;
+                  }
+                  if (act === "L") {
+                    const i = lastIn;
+                    if (!i) return;
+                    const p = Math.max(0, (i.selectionStart ?? i.value.length) - 1);
+                    i.setSelectionRange(p, p);
+                    playClick(450);
+                    return;
+                  }
+                  if (act === "R") {
+                    const i = lastIn;
+                    if (!i) return;
+                    const p = Math.min(i.value.length, (i.selectionEnd ?? i.value.length) + 1);
+                    i.setSelectionRange(p, p);
+                    playClick(450);
+                    return;
+                  }
+                  if (act === "enter") {
+                    playClick(800);
+                    const inputs = Array.from(panel.querySelectorAll("input[type='text'], input:not([type])"));
+                    const idx = inputs.indexOf(lastIn);
+                    if (idx !== -1 && idx < inputs.length - 1) {
+                      inputs[idx + 1].focus();
+                    } else {
+                      if (lastIn) {
+                        lastIn.dispatchEvent(new Event("change", { bubbles: true }));
+                        lastIn.blur();
+                      }
+                      hideKp();
+                    }
+                    return;
+                  }
+                }
 
-  if (val != null) {
-    kpInsert(val, off);
-    if (KP.shift && KP.mode === "abc" && /^[A-Z]$/.test(val)) {
-      KP.shift = false;
-      renderKp();
-    }
-  }
-}
+                if (val != null) {
+                  kpInsert(val, off);
+                  if (KP.shift && KP.mode === "abc" && /^[A-Z]$/.test(val)) {
+                    KP.shift = false;
+                    renderKp();
+                  }
+                }
+              }
 
-const kb = document.createElement("button");
-kb.type = "button";
-kb.textContent = "⌨ Keypad";
-kb.hidden = true;
-kb.style.cssText = "position:fixed;right:10px;bottom:calc(10px + env(safe-area-inset-bottom,0px));z-index:50;padding:10px 14px;border-radius:20px;border:1px solid var(--accent);background:var(--accent);color:var(--accent-ink);font:500 14px Inter,system-ui,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.25)";
-document.body.appendChild(kb);
+              const kb = document.createElement("button");
+              kb.type = "button";
+              kb.textContent = "⌨ Keypad";
+              kb.hidden = true;
+              kb.style.cssText = "position:fixed;right:10px;bottom:calc(10px + env(safe-area-inset-bottom,0px));z-index:50;padding:10px 14px;border-radius:20px;border:1px solid var(--accent);background:var(--accent);color:var(--accent-ink);font:500 14px Inter,system-ui,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.25)";
+              document.body.appendChild(kb);
 
-function setAllIm(m) {
-  panel.querySelectorAll("input").forEach(x => {
-    if (x.type === "text") x.setAttribute("inputmode", m);
-  });
-}
+              function setAllIm(m) {
+                panel.querySelectorAll("input").forEach(x => {
+                  if (x.type === "text") x.setAttribute("inputmode", m);
+                });
+              }
 
-kb.addEventListener("pointerdown", e => {
-  e.preventDefault();
-  KP.native = false;
-  setAllIm("none");
-  kb.hidden = true;
-  showKp();
-  if (lastIn) {
-    lastIn.blur();
-    lastIn.focus();
-  }
-});
+              kb.addEventListener("pointerdown", e => {
+                e.preventDefault();
+                KP.native = false;
+                setAllIm("none");
+                kb.hidden = true;
+                showKp();
+                if (lastIn) {
+                  lastIn.blur();
+                  lastIn.focus();
+                }
+              });
 
-document.addEventListener("focusin", e => {
-  const t = e.target;
-  if (t.tagName === "INPUT" && t.type === "text" && panel.contains(t)) {
-    lastIn = t;
-    t.setAttribute("inputmode", KP.native ? "text" : "none");
-    if (KP.native) {
-      kb.hidden = false;
-      hideKp();
-    } else {
-      showKp();
-    }
-  }
-});
+              document.addEventListener("focusin", e => {
+                const t = e.target;
+                if (t.tagName === "INPUT" && t.type === "text" && panel.contains(t)) {
+                  lastIn = t;
+                  t.setAttribute("inputmode", KP.native ? "text" : "none");
+                  if (KP.native) {
+                    kb.hidden = false;
+                    hideKp();
+                  } else {
+                    showKp();
+                  }
+                }
+              });
 
-document.addEventListener("focusout", () => {
-  setTimeout(() => {
-    const active = document.activeElement;
-    if (kp.contains(active)) return;
-    if (!panel.contains(active)) {
-      hideKp();
-      kb.hidden = true;
-    }
-  }, 100);
-});
+              document.addEventListener("focusout", () => {
+                setTimeout(() => {
+                  const active = document.activeElement;
+                  if (kp.contains(active)) return;
+                  if (!panel.contains(active)) {
+                    hideKp();
+                    kb.hidden = true;
+                  }
+                }, 100);
+              });
 
-kp.addEventListener("pointerdown", e => {
-  const b = e.target.closest("button");
-  if (!b) return;
-  e.preventDefault();
-  kpHandleButton(b);
-});
+              kp.addEventListener("pointerdown", e => {
+                const b = e.target.closest("button");
+                if (!b) return;
+                e.preventDefault();
+                kpHandleButton(b);
+              });
 
-document.addEventListener("pointerdown", e => {
-  if (KP.funcsOpen && !e.target.closest(".kp-popover") && !e.target.closest("[data-act='funcs']")) {
-    KP.funcsOpen = false;
-    renderKp();
-  }
-});
+              document.addEventListener("pointerdown", e => {
+                if (KP.funcsOpen && !e.target.closest(".kp-popover") && !e.target.closest("[data-act='funcs']")) {
+                  KP.funcsOpen = false;
+                  renderKp();
+                }
+              });
 
-renderKp();
-panel.addEventListener("change", e => {
-  if (e.target.id === "quick-ex") {
-    if (e.target.value !== "custom" && e.target.value !== "") applyQuickEx(+e.target.value);
-    return;
-  }
-  if (e.target.id !== "exo" || e.target.value === "") return;
-  const x = [["0", "2", "x^2", "0"], ["0", "pi", "sin(x)", "0"], ["0", "1", "x", "x^2"], ["0", "4", "sqrt(x)", "0"], ["1", "e", "1/x", "0"]][+e.target.value];
-  ["c1", "c2", "c3", "c4"].forEach((id, i) => $(id).value = x[i]);
-  update();
-});
-window.addEventListener("popstate", e => {
-  if (kpActive) {
-    kpActive = false;
-    kp.hidden = true;
-    document.body.style.paddingBottom = "";
-    if (lastIn) lastIn.blur();
-    return;
-  }
-  const mode = (e.state && e.state.mode) || location.hash.replace(/^#/, "") || "cart";
-  if (VALID_MODES.includes(mode) && S.mode !== mode) {
-    switchTab(mode, false);
-  }
-});
-window.addEventListener("hashchange", () => {
-  const mode = location.hash.replace(/^#/, "");
-  if (VALID_MODES.includes(mode) && S.mode !== mode) {
-    switchTab(mode, false);
-  }
-});
-const initHash = location.hash.replace(/^#/, "");
-if (VALID_MODES.includes(initHash)) {
-  S.mode = initHash;
-  if (S.mode === "rev") S.vw = "3";
-}
-try {
-  history.replaceState({ mode: S.mode }, "", "#" + S.mode);
-} catch (_) { }
-size(); build();
-const btnReset3D = $("btn-reset-3d");
-if (btnReset3D) {
-  btnReset3D.addEventListener("click", () => {
-    if (is3D()) tween3D(-0.7, 0.45, 1, 380);
-    else { resetV(); update(); }
-    announce("View reset");
-  });
-}
+              renderKp();
+              panel.addEventListener("change", e => {
+                if (e.target.id === "quick-ex") {
+                  if (e.target.value !== "custom" && e.target.value !== "") applyQuickEx(+e.target.value);
+                  return;
+                }
+                if (e.target.id !== "exo" || e.target.value === "") return;
+                const x = [["0", "2", "x^2", "0"], ["0", "pi", "sin(x)", "0"], ["0", "1", "x", "x^2"], ["0", "4", "sqrt(x)", "0"], ["1", "e", "1/x", "0"]][+e.target.value];
+                ["c1", "c2", "c3", "c4"].forEach((id, i) => $(id).value = x[i]);
+                update();
+              });
+              window.addEventListener("popstate", e => {
+                if (kpActive) {
+                  kpActive = false;
+                  kp.hidden = true;
+                  document.body.style.paddingBottom = "";
+                  if (lastIn) lastIn.blur();
+                  return;
+                }
+                const mode = (e.state && e.state.mode) || location.hash.replace(/^#/, "") || "cart";
+                if (VALID_MODES.includes(mode) && S.mode !== mode) {
+                  switchTab(mode, false);
+                }
+              });
+              window.addEventListener("hashchange", () => {
+                const mode = location.hash.replace(/^#/, "");
+                if (VALID_MODES.includes(mode) && S.mode !== mode) {
+                  switchTab(mode, false);
+                }
+              });
+              const initHash = location.hash.replace(/^#/, "");
+              if (VALID_MODES.includes(initHash)) {
+                S.mode = initHash;
+                if (S.mode === "rev") S.vw = "3";
+              }
+              try {
+                history.replaceState({ mode: S.mode }, "", "#" + S.mode);
+              } catch (_) { }
+              size(); build();
+              const btnReset3D = $("btn-reset-3d");
+              if (btnReset3D) {
+                btnReset3D.addEventListener("click", () => {
+                  if (is3D()) tween3D(-0.7, 0.45, 1, 380);
+                  else { resetV(); update(); }
+                  announce("View reset");
+                });
+              }
 
-const btnLockView = $("btn-lock-view");
-if (btnLockView) {
-  btnLockView.addEventListener("click", () => {
-    toggleLockView();
-    announce(S.lockedView ? "Camera view locked" : "Camera view unlocked");
-  });
-}
+              const btnLockView = $("btn-lock-view");
+              if (btnLockView) {
+                btnLockView.addEventListener("click", () => {
+                  toggleLockView();
+                  announce(S.lockedView ? "Camera view locked" : "Camera view unlocked");
+                });
+              }
 
-function zoomIn() {
-  if (is3D()) {
-    tween3D(yaw, pit, Math.min(zoom3D * 1.25, 8), 180);
-    announce("Zoomed in 3D");
-  } else if (G2()) {
-    V.s = Math.min(1e4, V.s * 1.25);
-    announce("Zoomed in 2D");
-    qd();
-  }
-}
+              function zoomIn() {
+                if (is3D()) {
+                  tween3D(yaw, pit, Math.min(zoom3D * 1.25, 8), 180);
+                  announce("Zoomed in 3D");
+                } else if (G2()) {
+                  V.s = Math.min(1e4, V.s * 1.25);
+                  announce("Zoomed in 2D");
+                  qd();
+                }
+              }
 
-function zoomOut() {
-  if (is3D()) {
-    tween3D(yaw, pit, Math.max(zoom3D / 1.25, 0.2), 180);
-    announce("Zoomed out 3D");
-  } else if (G2()) {
-    V.s = Math.max(1, V.s / 1.25);
-    announce("Zoomed out 2D");
-    qd();
-  }
-}
+              function zoomOut() {
+                if (is3D()) {
+                  tween3D(yaw, pit, Math.max(zoom3D / 1.25, 0.2), 180);
+                  announce("Zoomed out 3D");
+                } else if (G2()) {
+                  V.s = Math.max(1, V.s / 1.25);
+                  announce("Zoomed out 2D");
+                  qd();
+                }
+              }
 
-const btnZoomIn = $("btn-zoom-in");
-if (btnZoomIn) btnZoomIn.addEventListener("click", zoomIn);
-const btnZoomOut = $("btn-zoom-out");
-if (btnZoomOut) btnZoomOut.addEventListener("click", zoomOut);
+              const btnZoomIn = $("btn-zoom-in");
+              if (btnZoomIn) btnZoomIn.addEventListener("click", zoomIn);
+              const btnZoomOut = $("btn-zoom-out");
+              if (btnZoomOut) btnZoomOut.addEventListener("click", zoomOut);
 
-const appWrap = $("app-wrap") || document.body;
-const btnFullscreen = $("btn-fullscreen");
-const btnSmartPanel = $("btn-smartpanel");
-const stageContainer = $("stage-container");
+              const appWrap = $("app-wrap") || document.body;
+              const btnFullscreen = $("btn-fullscreen");
+              const btnSmartPanel = $("btn-smartpanel");
+              const stageContainer = $("stage-container");
 
-function isWidescreenDisplay() {
-  return window.innerWidth >= 960 && (window.innerWidth / window.innerHeight) >= 1.45;
-}
+              function isWidescreenDisplay() {
+                return window.innerWidth >= 960 && (window.innerWidth / window.innerHeight) >= 1.45;
+              }
 
-function isSmartPanelActive() {
-  return (appWrap && appWrap.classList.contains("smartpanel-mode")) || document.body.classList.contains("is-smartpanel");
-}
+              function isSmartPanelActive() {
+                return (appWrap && appWrap.classList.contains("smartpanel-mode")) || document.body.classList.contains("is-smartpanel");
+              }
 
-function setSmartPanelMode(enable, savePref = true) {
-  if (appWrap) appWrap.classList.toggle("smartpanel-mode", enable);
-  document.body.classList.toggle("is-smartpanel", enable);
-  document.body.classList.toggle("force-standard-mode", !enable);
-  if (btnSmartPanel) {
-    btnSmartPanel.setAttribute("aria-pressed", enable ? "true" : "false");
-    btnSmartPanel.classList.toggle("active", enable);
-    btnSmartPanel.setAttribute("title", enable ? "16:9 Smart Panel view enabled (P)" : "Enable 16:9 Smart Panel view (P)");
-  }
-  if (savePref) {
-    try {
-      localStorage.setItem("calc_studio_smartpanel", enable ? "1" : "0");
-    } catch (_) { }
-  }
-  size();
-  update();
-}
+              function setSmartPanelMode(enable, savePref = true) {
+                if (appWrap) appWrap.classList.toggle("smartpanel-mode", enable);
+                document.body.classList.toggle("is-smartpanel", enable);
+                document.body.classList.toggle("force-standard-mode", !enable);
+                if (btnSmartPanel) {
+                  btnSmartPanel.setAttribute("aria-pressed", enable ? "true" : "false");
+                  btnSmartPanel.classList.toggle("active", enable);
+                  btnSmartPanel.setAttribute("title", enable ? "16:9 Smart Panel view enabled (P)" : "Enable 16:9 Smart Panel view (P)");
+                }
+                if (savePref) {
+                  try {
+                    localStorage.setItem("calc_studio_smartpanel", enable ? "1" : "0");
+                  } catch (_) { }
+                }
+                size();
+                update();
+              }
 
-function toggleSmartPanel() {
-  const current = isSmartPanelActive();
-  setSmartPanelMode(!current, true);
-  announce(!current ? "16:9 Smart Panel view enabled" : "16:9 Smart Panel view disabled");
-}
+              function toggleSmartPanel() {
+                const current = isSmartPanelActive();
+                setSmartPanelMode(!current, true);
+                announce(!current ? "16:9 Smart Panel view enabled" : "16:9 Smart Panel view disabled");
+              }
 
-if (btnSmartPanel) {
-  btnSmartPanel.addEventListener("click", toggleSmartPanel);
-}
-
-
-function initSmartPanelMode() {
-  let savedSp = null;
-  try {
-    savedSp = localStorage.getItem("calc_studio_smartpanel");
-  } catch (_) { }
-
-  if (savedSp === "1") {
-    setSmartPanelMode(true, false);
-  } else if (savedSp === "0") {
-    setSmartPanelMode(false, false);
-  } else {
-    if (isWidescreenDisplay()) {
-      setSmartPanelMode(true, false);
-    }
-  }
-}
+              if (btnSmartPanel) {
+                btnSmartPanel.addEventListener("click", toggleSmartPanel);
+              }
 
 
+              function initSmartPanelMode() {
+                let savedSp = null;
+                try {
+                  savedSp = localStorage.getItem("calc_studio_smartpanel");
+                } catch (_) { }
 
-function togglePresentationFullscreen() {
-  const isFs = document.fullscreenElement || document.webkitFullscreenElement || (appWrap && appWrap.classList.contains("is-fullscreen"));
-  if (!isFs) {
-    if (document.documentElement.requestFullscreen) {
-      document.documentElement.requestFullscreen().catch(() => {
-        if (appWrap) appWrap.classList.toggle("is-fullscreen");
-        updateFullscreenUI();
-      });
-    } else if (document.documentElement.webkitRequestFullscreen) {
-      document.documentElement.webkitRequestFullscreen();
-    } else {
-      if (appWrap) appWrap.classList.toggle("is-fullscreen");
-      updateFullscreenUI();
-    }
-  } else {
-    if (document.exitFullscreen) {
-      document.exitFullscreen().catch(() => { });
-    } else if (document.webkitExitFullscreen) {
-      document.webkitExitFullscreen();
-    }
-    if (appWrap) appWrap.classList.remove("is-fullscreen");
-    updateFullscreenUI();
-  }
-}
-
-function updateFullscreenUI() {
-  const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement || (appWrap && appWrap.classList.contains("is-fullscreen")));
-  if (appWrap) appWrap.classList.toggle("is-fullscreen", isFs);
-  document.body.classList.toggle("is-presenting", isFs);
-  if (btnFullscreen) {
-    btnFullscreen.setAttribute("aria-pressed", isFs ? "true" : "false");
-    btnFullscreen.setAttribute("title", isFs ? "Exit presentation mode (F / Esc)" : "Presentation / Fullscreen mode (F)");
-    const enterIcon = btnFullscreen.querySelector(".fs-enter-icon");
-    const exitIcon = btnFullscreen.querySelector(".fs-exit-icon");
-    if (enterIcon) enterIcon.style.display = isFs ? "none" : "block";
-    if (exitIcon) exitIcon.style.display = isFs ? "block" : "none";
-  }
-  size();
-  update();
-}
-
-if (btnFullscreen) {
-  btnFullscreen.addEventListener("click", togglePresentationFullscreen);
-}
-document.addEventListener("fullscreenchange", updateFullscreenUI);
-document.addEventListener("webkitfullscreenchange", updateFullscreenUI);
-
-const shortcutsDialog = $("shortcuts-dialog");
-const btnShortcuts = $("btn-shortcuts");
-const btnCloseDialog = $("btn-close-dialog");
-const btnDialogDone = $("btn-dialog-done");
-
-function openShortcutsDialog() {
-  if (!shortcutsDialog) return;
-  if (typeof shortcutsDialog.showModal === "function") {
-    try { shortcutsDialog.showModal(); } catch (_) { shortcutsDialog.setAttribute("open", ""); }
-  } else {
-    shortcutsDialog.setAttribute("open", "");
-  }
-  announce("Opened keyboard and touch shortcuts dialog");
-}
-
-function closeShortcutsDialog() {
-  if (!shortcutsDialog) return;
-  if (typeof shortcutsDialog.close === "function") {
-    try { shortcutsDialog.close(); } catch (_) { shortcutsDialog.removeAttribute("open"); }
-  } else {
-    shortcutsDialog.removeAttribute("open");
-  }
-  if (btnShortcuts) btnShortcuts.focus();
-}
-
-if (btnShortcuts) btnShortcuts.addEventListener("click", openShortcutsDialog);
-if (btnCloseDialog) btnCloseDialog.addEventListener("click", closeShortcutsDialog);
-if (btnDialogDone) btnDialogDone.addEventListener("click", closeShortcutsDialog);
-if (shortcutsDialog) {
-  shortcutsDialog.addEventListener("click", e => {
-    if (e.target === shortcutsDialog) closeShortcutsDialog();
-  });
-}
+                if (savedSp === "1") {
+                  setSmartPanelMode(true, false);
+                } else if (savedSp === "0") {
+                  setSmartPanelMode(false, false);
+                } else {
+                  if (isWidescreenDisplay()) {
+                    setSmartPanelMode(true, false);
+                  }
+                }
+              }
 
 
-window.addEventListener("keydown", e => {
-  const tag = document.activeElement ? document.activeElement.tagName.toLowerCase() : "";
-  const isInput = tag === "input" || tag === "textarea" || (document.activeElement && document.activeElement.isContentEditable);
 
-  if (e.key === "Escape") {
-    if (shortcutsDialog && (shortcutsDialog.open || shortcutsDialog.hasAttribute("open"))) {
-      closeShortcutsDialog();
-      return;
-    }
-    if (!kp.hidden) {
-      hideKp();
-      return;
-    }
-    if (appWrap && appWrap.classList.contains("is-fullscreen")) {
-      togglePresentationFullscreen();
-      return;
-    }
-  }
+              function togglePresentationFullscreen() {
+                const isFs = document.fullscreenElement || document.webkitFullscreenElement || (appWrap && appWrap.classList.contains("is-fullscreen"));
+                if (!isFs) {
+                  if (document.documentElement.requestFullscreen) {
+                    document.documentElement.requestFullscreen().catch(() => {
+                      if (appWrap) appWrap.classList.toggle("is-fullscreen");
+                      updateFullscreenUI();
+                    });
+                  } else if (document.documentElement.webkitRequestFullscreen) {
+                    document.documentElement.webkitRequestFullscreen();
+                  } else {
+                    if (appWrap) appWrap.classList.toggle("is-fullscreen");
+                    updateFullscreenUI();
+                  }
+                } else {
+                  if (document.exitFullscreen) {
+                    document.exitFullscreen().catch(() => { });
+                  } else if (document.webkitExitFullscreen) {
+                    document.webkitExitFullscreen();
+                  }
+                  if (appWrap) appWrap.classList.remove("is-fullscreen");
+                  updateFullscreenUI();
+                }
+              }
 
-  if (isInput) return;
+              function updateFullscreenUI() {
+                const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement || (appWrap && appWrap.classList.contains("is-fullscreen")));
+                if (appWrap) appWrap.classList.toggle("is-fullscreen", isFs);
+                document.body.classList.toggle("is-presenting", isFs);
+                if (btnFullscreen) {
+                  btnFullscreen.setAttribute("aria-pressed", isFs ? "true" : "false");
+                  btnFullscreen.setAttribute("title", isFs ? "Exit presentation mode (F / Esc)" : "Presentation / Fullscreen mode (F)");
+                  const enterIcon = btnFullscreen.querySelector(".fs-enter-icon");
+                  const exitIcon = btnFullscreen.querySelector(".fs-exit-icon");
+                  if (enterIcon) enterIcon.style.display = isFs ? "none" : "block";
+                  if (exitIcon) exitIcon.style.display = isFs ? "block" : "none";
+                }
+                size();
+                update();
+              }
 
-  if (e.key === "l" || e.key === "L") {
-    e.preventDefault();
-    toggleLockView();
-    announce(S.lockedView ? "Camera view locked" : "Camera view unlocked");
-  } else if (e.key === "p" || e.key === "P") {
-    e.preventDefault();
-    toggleSmartPanel();
-  } else if (e.key === "f" || e.key === "F") {
-    e.preventDefault();
-    togglePresentationFullscreen();
-  } else if (e.key === "t" || e.key === "T") {
-    e.preventDefault();
-    if (themeToggle) themeToggle.click();
-  } else if (e.key === "r" || e.key === "R") {
-    e.preventDefault();
-    if (btnReset3D) btnReset3D.click();
-  } else if (e.key === "k" || e.key === "K") {
-    e.preventDefault();
-    if (kp.hidden) showKp();
-    else hideKp();
-  } else if (e.key === "?" || e.key === "/") {
-    e.preventDefault();
-    openShortcutsDialog();
-  } else if (e.key === "+" || e.key === "=") {
-    e.preventDefault();
-    zoomIn();
-  } else if (e.key === "-" || e.key === "_") {
-    e.preventDefault();
-    zoomOut();
-  } else if (["1", "2", "3", "4", "5"].includes(e.key)) {
-    const modes = ["cart", "polar", "tri", "rev", "gr"];
-    const targetMode = modes[+e.key - 1];
-    if (targetMode && S.mode !== targetMode) {
-      e.preventDefault();
-      switchTab(targetMode, true);
-      announce("Switched to " + targetMode + " mode");
-    }
-  }
-});
+              if (btnFullscreen) {
+                btnFullscreen.addEventListener("click", togglePresentationFullscreen);
+              }
+              document.addEventListener("fullscreenchange", updateFullscreenUI);
+              document.addEventListener("webkitfullscreenchange", updateFullscreenUI);
 
-const themeToggle = $("theme-toggle");
-if (themeToggle) {
-  const getSavedTheme = () => localStorage.getItem("theme") || (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-  const applyTheme = t => {
-    document.documentElement.setAttribute("data-theme", t);
-    localStorage.setItem("theme", t);
-    themeToggle.setAttribute("aria-label", "Switch to " + (t === "dark" ? "light" : "dark") + " mode");
-  };
-  applyTheme(getSavedTheme());
-  themeToggle.addEventListener("click", () => {
-    const cur = document.documentElement.getAttribute("data-theme") || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-    const next = cur === "dark" ? "light" : "dark";
-    applyTheme(next);
-    announce("Theme set to " + next + " mode");
-    update();
-  });
-}
+              const shortcutsDialog = $("shortcuts-dialog");
+              const btnShortcuts = $("btn-shortcuts");
+              const btnCloseDialog = $("btn-close-dialog");
+              const btnDialogDone = $("btn-dialog-done");
 
-initSmartPanelMode();
+              function openShortcutsDialog() {
+                if (!shortcutsDialog) return;
+                if (typeof shortcutsDialog.showModal === "function") {
+                  try { shortcutsDialog.showModal(); } catch (_) { shortcutsDialog.setAttribute("open", ""); }
+                } else {
+                  shortcutsDialog.setAttribute("open", "");
+                }
+                announce("Opened keyboard and touch shortcuts dialog");
+              }
+
+              function closeShortcutsDialog() {
+                if (!shortcutsDialog) return;
+                if (typeof shortcutsDialog.close === "function") {
+                  try { shortcutsDialog.close(); } catch (_) { shortcutsDialog.removeAttribute("open"); }
+                } else {
+                  shortcutsDialog.removeAttribute("open");
+                }
+                if (btnShortcuts) btnShortcuts.focus();
+              }
+
+              if (btnShortcuts) btnShortcuts.addEventListener("click", openShortcutsDialog);
+              if (btnCloseDialog) btnCloseDialog.addEventListener("click", closeShortcutsDialog);
+              if (btnDialogDone) btnDialogDone.addEventListener("click", closeShortcutsDialog);
+              if (shortcutsDialog) {
+                shortcutsDialog.addEventListener("click", e => {
+                  if (e.target === shortcutsDialog) closeShortcutsDialog();
+                });
+              }
+
+
+              window.addEventListener("keydown", e => {
+                const tag = document.activeElement ? document.activeElement.tagName.toLowerCase() : "";
+                const isInput = tag === "input" || tag === "textarea" || (document.activeElement && document.activeElement.isContentEditable);
+
+                if (e.key === "Escape") {
+                  if (shortcutsDialog && (shortcutsDialog.open || shortcutsDialog.hasAttribute("open"))) {
+                    closeShortcutsDialog();
+                    return;
+                  }
+                  if (!kp.hidden) {
+                    hideKp();
+                    return;
+                  }
+                  if (appWrap && appWrap.classList.contains("is-fullscreen")) {
+                    togglePresentationFullscreen();
+                    return;
+                  }
+                }
+
+                if (isInput) return;
+
+                if (e.key === "l" || e.key === "L") {
+                  e.preventDefault();
+                  toggleLockView();
+                  announce(S.lockedView ? "Camera view locked" : "Camera view unlocked");
+                } else if (e.key === "p" || e.key === "P") {
+                  e.preventDefault();
+                  toggleSmartPanel();
+                } else if (e.key === "f" || e.key === "F") {
+                  e.preventDefault();
+                  togglePresentationFullscreen();
+                } else if (e.key === "t" || e.key === "T") {
+                  e.preventDefault();
+                  if (themeToggle) themeToggle.click();
+                } else if (e.key === "r" || e.key === "R") {
+                  e.preventDefault();
+                  if (btnReset3D) btnReset3D.click();
+                } else if (e.key === "k" || e.key === "K") {
+                  e.preventDefault();
+                  if (kp.hidden) showKp();
+                  else hideKp();
+                } else if (e.key === "?" || e.key === "/") {
+                  e.preventDefault();
+                  openShortcutsDialog();
+                } else if (e.key === "+" || e.key === "=") {
+                  e.preventDefault();
+                  zoomIn();
+                } else if (e.key === "-" || e.key === "_") {
+                  e.preventDefault();
+                  zoomOut();
+                } else if (["1", "2", "3", "4", "5"].includes(e.key)) {
+                  const modes = ["cart", "polar", "tri", "rev", "gr"];
+                  const targetMode = modes[+e.key - 1];
+                  if (targetMode && S.mode !== targetMode) {
+                    e.preventDefault();
+                    switchTab(targetMode, true);
+                    announce("Switched to " + targetMode + " mode");
+                  }
+                }
+              });
+
+              const themeToggle = $("theme-toggle");
+              if (themeToggle) {
+                const getSavedTheme = () => localStorage.getItem("theme") || (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+                const applyTheme = t => {
+                  document.documentElement.setAttribute("data-theme", t);
+                  localStorage.setItem("theme", t);
+                  themeToggle.setAttribute("aria-label", "Switch to " + (t === "dark" ? "light" : "dark") + " mode");
+                };
+                applyTheme(getSavedTheme());
+                themeToggle.addEventListener("click", () => {
+                  const cur = document.documentElement.getAttribute("data-theme") || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+                  const next = cur === "dark" ? "light" : "dark";
+                  applyTheme(next);
+                  announce("Theme set to " + next + " mode");
+                  update();
+                });
+              }
+
+              initSmartPanelMode();
