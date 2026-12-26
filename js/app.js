@@ -1306,6 +1306,37 @@ function play() {
   };
   raf = requestAnimationFrame(step);
 }
+function prettyMath(raw) {
+  let s = String(raw || "").trim();
+  if (!s) return "";
+  const SUP = { "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", "+": "⁺", "-": "⁻", "−": "⁻", "(": "⁽", ")": "⁾", "n": "ⁿ", "x": "ˣ", "y": "ʸ", "a": "ᵃ", "b": "ᵇ", "c": "ᶜ", "i": "ⁱ", "t": "ᵗ" };
+  const toSup = str => {
+    let out = "";
+    for (const ch of str) {
+      if (!(ch in SUP)) return null;
+      out += SUP[ch];
+    }
+    return out;
+  };
+  s = s.replace(/\s+/g, "");
+  s = s.replace(/\bpi\b/gi, "π").replace(/\btau\b/gi, "τ").replace(/\btheta\b/gi, "θ").replace(/\bphi\b/gi, "φ");
+  s = s.replace(/\*/g, "·");
+  // Convert sqrt(...) and cbrt(...)
+  for (let pass = 0; pass < 3; pass++) {
+    s = s.replace(/\bsqrt\(([^()]+)\)/gi, (_, inner) => /^[a-z0-9π]+$/i.test(inner) ? "√" + inner : "√(" + inner + ")");
+    s = s.replace(/\bcbrt\(([^()]+)\)/gi, (_, inner) => /^[a-z0-9π]+$/i.test(inner) ? "∛" + inner : "∛(" + inner + ")");
+  }
+  // Convert ^(expr) and ^token to Unicode superscripts when representable
+  s = s.replace(/\^\(([^()]+)\)/g, (m, inner) => toSup(inner) || m);
+  s = s.replace(/\^([+-]?[0-9]+|[a-z])/gi, (m, tok) => toSup(tok) || m);
+  // Drop explicit dot before √, π, or letter when preceded by a digit (e.g. 2·√y -> 2√y, 2·x -> 2x)
+  s = s.replace(/(\d)·(?=[a-z√∛π(])/gi, "$1");
+  // Pretty minus sign and spaced binary + / − (outside exponents)
+  s = s.replace(/-/g, "−");
+  s = s.replace(/([a-z0-9πθφ⁾⁰¹²³⁴⁵⁶⁷⁸⁹ⁿˣʸᵃᵇᶜⁱᵗ)])([+−])/gi, "$1 $2 ");
+  s = s.replace(/\s+/g, " ").trim();
+  return s;
+}
 function drawRev() {
   const cleanRevExpr = (s, def = "") => {
     const c = String(s || "").trim().replace(/^(?:[xy]|f\([xy]\)|g\([xy]\))\s*=\s*/i, "").trim();
@@ -1320,7 +1351,7 @@ function drawRev() {
   const axcStr = cleanRevExpr(axcRaw, "0");
   const axC = num(axcStr);
   const axisVar = X ? "y" : "x";
-  const axisName = Math.abs(axC) < 1e-12 ? (X ? "x-axis" : "y-axis") : (axisVar + " = " + axcStr);
+  const axisName = Math.abs(axC) < 1e-12 ? (X ? "x-axis" : "y-axis") : (axisVar + " = " + prettyMath(axcStr));
 
   const depLoStr = cleanRevExpr(v(5)), depHiStr = cleanRevExpr(v(6));
   const hasDepLo = depLoStr !== "", hasDepHi = depHiStr !== "";
@@ -1434,771 +1465,729 @@ function drawRev() {
   if (!(A > 0) || !activeRuns.length) {
     throw Error(hasDepClip ? "Empty region: no points satisfy both the curves and the " + depVar + " limits." : "Empty region: the two curves coincide.");
   }
-    if (!axisIsIndependent && minActiveU < axC - 1e-9 && maxActiveU > axC + 1e-9) {
-      throw Error("For shell method about " + axisName + ", the region must lie on one side of " + axisVar + " = " + axcStr + ".");
+  if (!axisIsIndependent && minActiveU < axC - 1e-9 && maxActiveU > axC + 1e-9) {
+    throw Error("For shell method about " + axisName + ", the region must lie on one side of " + axisVar + " = " + axcStr + ".");
+  }
+
+  let ymin = 0, ymax = 0, R = 0;
+  for (const run of activeRuns) {
+    for (let i = 0; i < run.xs.length; i++) {
+      const l = run.lo[i], h = run.hi[i];
+      ymin = Math.min(ymin, l);
+      ymax = Math.max(ymax, h);
+      R = Math.max(R, Math.abs(l - axC), Math.abs(h - axC));
+    }
+  }
+
+  const part = V * ang / TAU, deg = Math.round(ang * 180 / PI);
+  const full = ang >= TAU - 1e-6;
+
+  setStageBadge(full ? "V = " + F(V) : "V (" + deg + "°) = " + F(part));
+  const hasAnyHole = activeRuns.some(run => run.lo.some(r => Math.abs(r - axC) > 1e-4));
+  const isShifted = Math.abs(axC) >= 1e-12;
+  const isSingleCurve = !isShifted && (cleanRevExpr(v(3), "0") === "0" || Number(cleanRevExpr(v(3), "0")) === 0) && !hasAnyHole;
+  let methodLabel = "";
+  const axRadTxt = isShifted ? (varName + " − " + prettyMath(axcStr)) : varName;
+  if (!isY) {
+    if (X) methodLabel = isSingleCurve ? "Disk method: V = π ∫ [f(x)]² dx" : "Washer method: V = π ∫ (R² − r²) dx";
+    else methodLabel = "Shell method: V = 2π ∫ |" + axRadTxt + "| (f − g) dx";
+  } else {
+    if (!X) methodLabel = isSingleCurve ? "Disk method: V = π ∫ [f(y)]² dy" : "Washer method: V = π ∫ (R² − r²) dy";
+    else methodLabel = "Shell method: V = 2π ∫ |" + axRadTxt + "| (f − g) dy";
+  }
+  const depClipDesc = hasDepClip
+    ? ",  <b>" + esc(hasDepLo ? prettyMath(depLoStr) : "−∞") + " ≤ " + depVar + " ≤ " + esc(hasDepHi ? prettyMath(depHiStr) : "∞") + "</b>"
+    : "";
+  const regDesc = !isY
+    ? "<b>" + esc(prettyMath(v(1))) + " ≤ x ≤ " + esc(prettyMath(v(2))) + "</b>,  <b>" + esc(prettyMath(cleanRevExpr(v(3), "0"))) + " ≤ y ≤ " + esc(prettyMath(cleanRevExpr(v(4)))) + "</b>" + depClipDesc
+    : "<b>" + esc(prettyMath(cleanRevExpr(v(3), "0"))) + " ≤ x ≤ " + esc(prettyMath(cleanRevExpr(v(4)))) + "</b>" + depClipDesc + ",  <b>" + esc(prettyMath(v(1))) + " ≤ y ≤ " + esc(prettyMath(v(2))) + "</b>";
+  $("out").innerHTML = "<div>Shaded region: " + regDesc + ", revolved about <b>" + esc(axisName) + "</b></div><div>" + methodLabel + "</div><div>Volume (" + deg + "°) = <b>" + F(part) + "</b></div>" + (full ? "" : "<div>Volume (full 360°) = <b>" + F(V) + "</b></div>") + "<div class=\"dim\">" + (S.vw === "2" ? hint2D() : hint3D()) + "</div>";
+
+  if (S.vw === "2") {
+    gr2(a, b, g0, f0, activeRuns, isY, depMeta, axC, axisName);
+    return;
+  }
+
+  const uMin = activeRuns[0].a, uMax = activeRuns[activeRuns.length - 1].b;
+  const bm = Math.max(Math.abs(uMin - axC), Math.abs(uMax - axC));
+  const bx = !isY
+    ? (X ? [Math.min(0, uMin), Math.max(0, uMax), -R, R, Math.min(0, axC - R), Math.max(0, axC + R)] : [Math.min(0, axC - bm), Math.max(0, axC + bm), -bm, bm, Math.min(0, ymin), Math.max(0, ymax)])
+    : (!X ? [Math.min(0, axC - R), Math.max(0, axC + R), -R, R, Math.min(0, uMin), Math.max(0, uMax)] : [Math.min(0, ymin), Math.max(0, ymax), -bm, bm, Math.min(0, axC - bm), Math.max(0, axC + bm)]);
+  const cx = (bx[0] + bx[1]) / 2, cy = (bx[2] + bx[3]) / 2, cz = (bx[4] + bx[5]) / 2;
+  const diag = Math.hypot(bx[1] - bx[0], bx[3] - bx[2], bx[5] - bx[4]) || 1;
+  const k = 0.85 * Math.min(W, H) / diag * zoom3D;
+
+  const pr = (x, y, z) => {
+    x -= cx; y -= cy; z -= cz;
+    const x1 = x * cos(yaw) - y * sin(yaw);
+    const y1 = x * sin(yaw) + y * cos(yaw);
+    return [
+      W / 2 + x1 * k,
+      H / 2 - (z * cos(pit) + y1 * sin(pit)) * k,
+      y1 * cos(pit) - z * sin(pit)
+    ];
+  };
+
+  const pt3 = (u, r, t) => !isY
+    ? (X ? [u, (r - axC) * sin(t), axC + (r - axC) * cos(t)] : [axC + (u - axC) * cos(t), (u - axC) * sin(t), r])
+    : (!X ? [axC + (r - axC) * cos(t), (r - axC) * sin(t), u] : [r, (u - axC) * sin(t), axC + (u - axC) * cos(t)]);
+  const w = (u, r, t) => pr(...pt3(u, r, t));
+
+  const dark = isDark();
+  clear();
+
+  // Ground grid
+  {
+    const GE = Math.max(...bx.map(Math.abs)) * 1.1, rw = GE / 3;
+    const p10 = Math.pow(10, Math.floor(Math.log10(rw || 1)));
+    const gs = [1, 2, 5, 10].map(m => m * p10).find(v => v >= rw) || 1;
+    const nn = Math.floor(GE / gs), ge = nn * gs;
+    g.save();
+    g.lineWidth = 1;
+    g.strokeStyle = dark ? "rgba(30, 41, 59, 0.35)" : "rgba(226, 232, 240, 0.5)";
+    g.beginPath();
+    for (let n = -nn; n <= nn; n++) {
+      const val = n * gs;
+      const P1 = pr(val, -ge, 0), P2 = pr(val, ge, 0), P3 = pr(-ge, val, 0), P4 = pr(ge, val, 0);
+      g.moveTo(P1[0], P1[1]); g.lineTo(P2[0], P2[1]);
+      g.moveTo(P3[0], P3[1]); g.lineTo(P4[0], P4[1]);
+    }
+    g.stroke();
+    g.restore();
+  }
+
+  // Central axis of revolution INSIDE solid (dashed line)
+  g.save();
+  g.strokeStyle = isShifted ? (dark ? "#60a5fa" : "#2563eb") : (dark ? "rgba(148, 163, 184, 0.65)" : "rgba(100, 116, 139, 0.65)");
+  g.lineWidth = isShifted ? 2.1 : 1.6;
+  g.setLineDash([6, 5]);
+  let axLblPt = null;
+  if (!isY) {
+    if (X) {
+      const pA = pr(uMin, 0, axC), pB = pr(uMax, 0, axC);
+      g.beginPath(); g.moveTo(pA[0], pA[1]); g.lineTo(pB[0], pB[1]); g.stroke();
+      axLblPt = pB;
+    } else {
+      const pA = pr(axC, 0, Math.min(0, ymin)), pB = pr(axC, 0, Math.max(0, ymax));
+      g.beginPath(); g.moveTo(pA[0], pA[1]); g.lineTo(pB[0], pB[1]); g.stroke();
+      axLblPt = pB;
+    }
+  } else {
+    if (!X) {
+      const pA = pr(axC, 0, uMin), pB = pr(axC, 0, uMax);
+      g.beginPath(); g.moveTo(pA[0], pA[1]); g.lineTo(pB[0], pB[1]); g.stroke();
+      axLblPt = pB;
+    } else {
+      const pA = pr(Math.min(0, ymin), 0, axC), pB = pr(Math.max(0, ymax), 0, axC);
+      g.beginPath(); g.moveTo(pA[0], pA[1]); g.lineTo(pB[0], pB[1]); g.stroke();
+      axLblPt = pB;
+    }
+  }
+  g.setLineDash([]);
+  if (isShifted && axLblPt) {
+    g.font = "italic 600 13px 'Times New Roman', Cambria, Georgia, serif";
+    g.fillStyle = dark ? "#93c5fd" : "#1d4ed8";
+    g.fillText(axisName, axLblPt[0] + 6, axLblPt[1] - 6);
+  }
+  g.restore();
+
+  const mainRun = activeRuns.reduce((best, r) => (r.b - r.a > best.b - best.a ? r : best), activeRuns[0]);
+
+  const regRun = (run, t) => {
+    const ps = run.xs.map((x, i) => w(x, run.hi[i], t)).concat(run.xs.map((x, i) => w(x, run.lo[i], t)).reverse());
+    g.beginPath();
+    ps.forEach((p, i) => g[i ? "lineTo" : "moveTo"](p[0], p[1]));
+    g.closePath();
+  };
+
+  if (ang < 1e-4) {
+    // 0° sweep angle: Show 2D cross-section on plane
+    g.save();
+    for (const run of activeRuns) {
+      regRun(run, 0);
+      g.fillStyle = dark ? "rgba(249, 115, 22, 0.45)" : "rgba(228, 87, 46, 0.40)";
+      g.fill();
+      g.strokeStyle = dark ? "#fb923c" : "#e4572e";
+      g.lineWidth = 2.4;
+      g.stroke();
+
+      g.strokeStyle = dark ? "rgba(251, 146, 60, 0.35)" : "rgba(228, 87, 46, 0.3)";
+      g.lineWidth = 1;
+      g.beginPath();
+      const nh = Math.max(6, Math.round(20 * (run.b - run.a) / (b - a)));
+      const lastIdx = run.xs.length - 1;
+      for (let i = 0; i <= nh; i++) {
+        const idx = Math.min(lastIdx, Math.round(i * lastIdx / nh));
+        const p1 = w(run.xs[idx], run.lo[idx], 0);
+        const p2 = w(run.xs[idx], run.hi[idx], 0);
+        g.moveTo(p1[0], p1[1]);
+        g.lineTo(p2[0], p2[1]);
+      }
+      g.stroke();
     }
 
-    let ymin = 0, ymax = 0, R = 0;
+    const midI = Math.round((mainRun.xs.length - 1) / 2);
+    const mMid = w(mainRun.xs[midI], (mainRun.hi[midI] + mainRun.lo[midI]) / 2, 0);
+    g.fillStyle = dark ? "#fdba74" : "#c2410c";
+    g.font = "bold 12px Inter, -apple-system, sans-serif";
+    g.fillText("Shaded Region R", mMid[0] + 8, mMid[1] - 8);
+    g.restore();
+  } else {
+    // ang >= 1e-4: Revolved 3D solid!
+    const quads = [];
+    const Nt = Math.max(12, Math.min(52, Math.round(52 * ang / TAU)));
+    const runMeshes = [];
+
+    const addQuad = (p00, p10, p11, p01, type, baseHue, baseSat, baseLum, alpha, strokeCol = null) => {
+      const ux = p10[0] - p00[0], uy = p10[1] - p00[1], uz = p10[2] - p00[2];
+      const vx = p01[0] - p00[0], vy = p01[1] - p00[1], vz = p01[2] - p00[2];
+      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const nLen = Math.hypot(nx, ny, nz) || 1;
+      nx /= nLen; ny /= nLen; nz /= nLen;
+      const diff = Math.max(0.24, Math.min(1.0, 0.44 + 0.56 * Math.abs(0.38 * nx - 0.52 * ny + 0.77 * nz)));
+      const q00 = pr(...p00), q10 = pr(...p10), q11 = pr(...p11), q01 = pr(...p01);
+      const avgDepth = (q00[2] + q10[2] + q11[2] + q01[2]) / 4;
+      const lum = Math.round(dark ? baseLum * 0.88 + 24 * diff : baseLum + 18 * diff);
+      const fill = "hsla(" + baseHue + ", " + baseSat + "%, " + lum + "%, " + alpha + ")";
+      quads.push({ pts: [q00, q10, q11, q01], depth: avgDepth, fill, stroke: strokeCol, type });
+    };
+
     for (const run of activeRuns) {
-      for (let i = 0; i < run.xs.length; i++) {
-        const l = run.lo[i], h = run.hi[i];
-        ymin = Math.min(ymin, l);
-        ymax = Math.max(ymax, h);
-        R = Math.max(R, Math.abs(l), Math.abs(h));
-        R = Math.max(R, Math.abs(l - axC), Math.abs(h - axC));
+      const Nx = Math.min(36, run.xs.length - 1);
+      const lastIdx = run.xs.length - 1;
+      const V_hi = [], V_lo = [], rLoArr = [], rHiArr = [];
+
+      for (let i = 0; i <= Nx; i++) {
+        V_hi[i] = [];
+        V_lo[i] = [];
+        const idx = Math.min(lastIdx, Math.round(i * lastIdx / Nx));
+        const u = run.xs[idx], rH = run.hi[idx], rL = run.lo[idx];
+        rLoArr.push(rL);
+        rHiArr.push(rH);
+        for (let j = 0; j <= Nt; j++) {
+          const t = ang * j / Nt;
+          V_hi[i][j] = pt3(u, rH, t);
+          V_lo[i][j] = pt3(u, rL, t);
+        }
+      }
+      runMeshes.push({ run, Nx, V_hi, V_lo, rLoArr, rHiArr });
+
+      // Outer swept surface (translucent seafoam / mint glass like textbook)
+      for (let i = 0; i < Nx; i++) {
+        const hue = Math.round(168 + 12 * (i / Nx));
+        for (let j = 0; j < Nt; j++) {
+          addQuad(V_hi[i][j], V_hi[i + 1][j], V_hi[i + 1][j + 1], V_hi[i][j + 1],
+            'outer', hue, 62, dark ? 42 : 62, dark ? 0.42 : 0.35, null);
+        }
+      }
+
+      // Inner swept surface (washer hole)
+      const hasHole = rLoArr.some(r => Math.abs(r - axC) > 1e-4);
+      if (hasHole) {
+        for (let i = 0; i < Nx; i++) {
+          if (Math.abs(rLoArr[i] - axC) < 1e-5 && Math.abs(rLoArr[i + 1] - axC) < 1e-5) continue;
+          for (let j = 0; j < Nt; j++) {
+            addQuad(V_lo[i][j], V_lo[i + 1][j], V_lo[i + 1][j + 1], V_lo[i][j + 1],
+              'inner', 210, 65, 42, dark ? 0.70 : 0.60, null);
+          }
+        }
+      }
+
+      // End cap at run.a
+      if (rHiArr[0] - rLoArr[0] > 1e-4) {
+        for (let j = 0; j < Nt; j++) {
+          addQuad(V_lo[0][j], V_hi[0][j], V_hi[0][j + 1], V_lo[0][j + 1],
+            'capA', 165, 50, dark ? 45 : 65, dark ? 0.48 : 0.40, null);
+        }
+      }
+
+      // End cap at run.b (translucent face, NO quad spokes)
+      if (rHiArr[Nx] - rLoArr[Nx] > 1e-4) {
+        for (let j = 0; j < Nt; j++) {
+          addQuad(V_lo[Nx][j], V_hi[Nx][j], V_hi[Nx][j + 1], V_lo[Nx][j + 1],
+            'capB', 165, 50, dark ? 45 : 65, dark ? 0.48 : 0.40, null);
+        }
+      }
+
+      // Cross-section faces (partial sweep only)
+      if (!full) {
+        for (let i = 0; i < Nx; i++) {
+          addQuad(V_lo[i][0], V_lo[i + 1][0], V_hi[i + 1][0], V_hi[i][0],
+            'cross0', 24, 85, 50, dark ? 0.86 : 0.78, dark ? "rgba(249,115,22,0.4)" : "rgba(228,87,46,0.35)");
+          addQuad(V_lo[i][Nt], V_lo[i + 1][Nt], V_hi[i + 1][Nt], V_hi[i][Nt],
+            'crossAng', 24, 85, 50, dark ? 0.86 : 0.78, dark ? "rgba(249,115,22,0.4)" : "rgba(228,87,46,0.35)");
+        }
       }
     }
 
-    const part = V * ang / TAU, deg = Math.round(ang * 180 / PI);
-    const full = ang >= TAU - 1e-6;
+    // Representative Disk/Washer Slice (directly shown after revolution completes)
+    const uSlice = mainRun.a + (mainRun.b - mainRun.a) * 0.55;
+    const cSlice = evalAt(uSlice);
+    const rSliceOuter = cSlice.h;
+    const rSliceInner = cSlice.l;
+    const showSlice = full && cSlice.active && (Math.abs(rSliceOuter - axC) > 1e-4 || Math.abs(rSliceInner - axC) > 1e-4);
+    const Nsl = 36;
+    const sAng = full ? TAU : ang;
+    const SF_hi = [], SF_lo = [], SB_hi = [], SB_lo = [];
 
-    setStageBadge(full ? "V = " + F(V) : "V (" + deg + "°) = " + F(part));
-    const hasAnyHole = activeRuns.some(run => run.lo.some(r => Math.abs(r) > 1e-4));
-    const isSingleCurve = (cleanRevExpr(v(3), "0") === "0" || Number(cleanRevExpr(v(3), "0")) === 0) && !hasAnyHole;
-    const hasAnyHole = activeRuns.some(run => run.lo.some(r => Math.abs(r - axC) > 1e-4));
-    const isShifted = Math.abs(axC) >= 1e-12;
-    const isSingleCurve = !isShifted && (cleanRevExpr(v(3), "0") === "0" || Number(cleanRevExpr(v(3), "0")) === 0) && !hasAnyHole;
-    let methodLabel = "";
-    const axRadTxt = isShifted ? (varName + " − " + axcStr) : varName;
-    if (!isY) {
-      if (X) methodLabel = isSingleCurve ? "Disk method: V = π ∫ [f(x)]² dx" : "Washer method: V = π ∫ (R² − r²) dx";
-      else methodLabel = "Shell method: V = 2π ∫ x (f − g) dx";
-    else methodLabel = "Shell method: V = 2π ∫ |" + axRadTxt + "| (f − g) dx";
-    } else {
-      if (!X) methodLabel = isSingleCurve ? "Disk method: V = π ∫ [f(y)]² dy" : "Washer method: V = π ∫ (R² − r²) dy";
-      else methodLabel = "Shell method: V = 2π ∫ y (f − g) dy";
-    else methodLabel = "Shell method: V = 2π ∫ |" + axRadTxt + "| (f − g) dy";
+    if (showSlice) {
+      const duS = Math.max(0.035 * (mainRun.b - mainRun.a), 0.08);
+      const uS1 = Math.max(mainRun.a, uSlice - duS / 2);
+      const uS2 = Math.min(mainRun.b, uSlice + duS / 2);
+      for (let j = 0; j <= Nsl; j++) {
+        const t = sAng * j / Nsl;
+        SF_hi[j] = pt3(uS2, rSliceOuter, t);
+        SF_lo[j] = pt3(uS2, rSliceInner, t);
+        SB_hi[j] = pt3(uS1, rSliceOuter, t);
+        SB_lo[j] = pt3(uS1, rSliceInner, t);
+      }
+      for (let j = 0; j < Nsl; j++) {
+        // Front face (translucent rose/salmon)
+        addQuad(SF_lo[j], SF_hi[j], SF_hi[j + 1], SF_lo[j + 1],
+          'sliceFront', 350, 84, dark ? 56 : 68, dark ? 0.65 : 0.52, null);
+        // Back face
+        addQuad(SB_lo[j + 1], SB_hi[j + 1], SB_hi[j], SB_lo[j],
+          'sliceBack', 350, 78, dark ? 48 : 64, dark ? 0.52 : 0.42, null);
+        // Outer rim
+        addQuad(SB_hi[j], SF_hi[j], SF_hi[j + 1], SB_hi[j + 1],
+          'sliceRim', 350, 88, dark ? 58 : 60, dark ? 0.75 : 0.62, null);
+        // Inner rim (washer)
+        if (Math.abs(rSliceInner - axC) > 1e-4) {
+          addQuad(SF_lo[j], SB_lo[j], SB_lo[j + 1], SF_lo[j + 1],
+            'sliceInner', 215, 60, dark ? 40 : 50, dark ? 0.65 : 0.55, null);
+        }
+      }
     }
-    const depClipDesc = hasDepClip
-      ? ",  <b>" + esc(hasDepLo ? depLoStr : "−∞") + " ≤ " + depVar + " ≤ " + esc(hasDepHi ? depHiStr : "∞") + "</b>"
-      : "";
-    const regDesc = !isY
-      ? "<b>" + esc(v(1)) + " ≤ x ≤ " + esc(v(2)) + "</b>,  <b>" + esc(cleanRevExpr(v(3), "0")) + " ≤ y ≤ " + esc(cleanRevExpr(v(4))) + "</b>" + depClipDesc
-      : "<b>" + esc(cleanRevExpr(v(3), "0")) + " ≤ x ≤ " + esc(cleanRevExpr(v(4))) + "</b>" + depClipDesc + ",  <b>" + esc(v(1)) + " ≤ y ≤ " + esc(v(2)) + "</b>";
-    $("out").innerHTML = "<div>Shaded region: " + regDesc + ", revolved about the <b>" + S.ax + "-axis</b></div><div>" + methodLabel + "</div><div>Volume (" + deg + "°) = <b>" + F(part) + "</b></div>" + (full ? "" : "<div>Volume (full 360°) = <b>" + F(V) + "</b></div>") + "<div class=\"dim\">" + (S.vw === "2" ? hint2D() : hint3D()) + "</div>";
-    $("out").innerHTML = "<div>Shaded region: " + regDesc + ", revolved about <b>" + esc(axisName) + "</b></div><div>" + methodLabel + "</div><div>Volume (" + deg + "°) = <b>" + F(part) + "</b></div>" + (full ? "" : "<div>Volume (full 360°) = <b>" + F(V) + "</b></div>") + "<div class=\"dim\">" + (S.vw === "2" ? hint2D() : hint3D()) + "</div>";
 
-    if (S.vw === "2") {
-      gr2(a, b, g0, f0, activeRuns, isY, depMeta);
-      gr2(a, b, g0, f0, activeRuns, isY, depMeta, axC, axisName);
-      return;
-    }
-
-    const uMin = activeRuns[0].a, uMax = activeRuns[activeRuns.length - 1].b;
-    const bm = Math.max(Math.abs(uMin), Math.abs(uMax));
-    const bm = Math.max(Math.abs(uMin - axC), Math.abs(uMax - axC));
-    const bx = !isY
-      ? (X ? [Math.min(0, uMin), Math.max(0, uMax), -R, R, -R, R] : [-bm, bm, -bm, bm, Math.min(0, ymin), Math.max(0, ymax)])
-      : (!X ? [-R, R, -R, R, Math.min(0, uMin), Math.max(0, uMax)] : [Math.min(0, ymin), Math.max(0, ymax), -bm, bm, -bm, bm]);
-    ?(X ? [Math.min(0, uMin), Math.max(0, uMax), -R, R, Math.min(0, axC - R), Math.max(0, axC + R)] : [Math.min(0, axC - bm), Math.max(0, axC + bm), -bm, bm, Math.min(0, ymin), Math.max(0, ymax)])
-    : (!X ? [Math.min(0, axC - R), Math.max(0, axC + R), -R, R, Math.min(0, uMin), Math.max(0, uMax)] : [Math.min(0, ymin), Math.max(0, ymax), -bm, bm, Math.min(0, axC - bm), Math.max(0, axC + bm)]);
-    const cx = (bx[0] + bx[1]) / 2, cy = (bx[2] + bx[3]) / 2, cz = (bx[4] + bx[5]) / 2;
-    const diag = Math.hypot(bx[1] - bx[0], bx[3] - bx[2], bx[5] - bx[4]) || 1;
-    const k = 0.85 * Math.min(W, H) / diag * zoom3D;
-
-    const pr = (x, y, z) => {
-      x -= cx; y -= cy; z -= cz;
-      const x1 = x * cos(yaw) - y * sin(yaw);
-      const y1 = x * sin(yaw) + y * cos(yaw);
-      return [
-        W / 2 + x1 * k,
-        H / 2 - (z * cos(pit) + y1 * sin(pit)) * k,
-        y1 * cos(pit) - z * sin(pit)
-      ];
-    };
-
-    const pt3 = (u, r, t) => !isY
-      ? (X ? [u, r * sin(t), r * cos(t)] : [u * cos(t), u * sin(t), r])
-      : (!X ? [r * cos(t), r * sin(t), u] : [r, u * sin(t), u * cos(t)]);
-    ?(X ? [u, (r - axC) * sin(t), axC + (r - axC) * cos(t)] : [axC + (u - axC) * cos(t), (u - axC) * sin(t), r])
-    : (!X ? [axC + (r - axC) * cos(t), (r - axC) * sin(t), u] : [r, (u - axC) * sin(t), axC + (u - axC) * cos(t)]);
-    const w = (u, r, t) => pr(...pt3(u, r, t));
-
-    const dark = isDark();
-    clear();
-
-    // Ground grid
-    {
-      const GE = Math.max(...bx.map(Math.abs)) * 1.1, rw = GE / 3;
-      const p10 = Math.pow(10, Math.floor(Math.log10(rw || 1)));
-      const gs = [1, 2, 5, 10].map(m => m * p10).find(v => v >= rw) || 1;
-      const nn = Math.floor(GE / gs), ge = nn * gs;
-      g.save();
-      g.lineWidth = 1;
-      g.strokeStyle = dark ? "rgba(30, 41, 59, 0.35)" : "rgba(226, 232, 240, 0.5)";
+    // Depth sort and render all quads
+    quads.sort((A, B) => B.depth - A.depth);
+    g.save();
+    for (const q of quads) {
       g.beginPath();
-      for (let n = -nn; n <= nn; n++) {
-        const val = n * gs;
-        const P1 = pr(val, -ge, 0), P2 = pr(val, ge, 0), P3 = pr(-ge, val, 0), P4 = pr(ge, val, 0);
-        g.moveTo(P1[0], P1[1]); g.lineTo(P2[0], P2[1]);
-        g.moveTo(P3[0], P3[1]); g.lineTo(P4[0], P4[1]);
+      g.moveTo(q.pts[0][0], q.pts[0][1]);
+      g.lineTo(q.pts[1][0], q.pts[1][1]);
+      g.lineTo(q.pts[2][0], q.pts[2][1]);
+      g.lineTo(q.pts[3][0], q.pts[3][1]);
+      g.closePath();
+      g.fillStyle = q.fill;
+      g.fill();
+    }
+    g.restore();
+
+    // Outlines & Rims over the 3D solid
+    // 1. Slice front rim outline
+    if (showSlice && SF_hi.length) {
+      g.save();
+      g.strokeStyle = dark ? "#f43f5e" : "#e11d48";
+      g.lineWidth = 2.2;
+      g.beginPath();
+      for (let j = 0; j <= Nsl; j++) {
+        const p = pr(...SF_hi[j]);
+        g[j ? "lineTo" : "moveTo"](p[0], p[1]);
+      }
+      g.stroke();
+      if (Math.abs(rSliceInner - axC) > 1e-4) {
+        g.beginPath();
+        for (let j = 0; j <= Nsl; j++) {
+          const p = pr(...SF_lo[j]);
+          g[j ? "lineTo" : "moveTo"](p[0], p[1]);
+        }
+        g.stroke();
+      }
+      g.restore();
+    }
+
+    // 2. End cap rim outlines & generating profiles for every active run
+    for (const m of runMeshes) {
+      const { run, Nx, V_hi, rLoArr, rHiArr } = m;
+      if (rHiArr[Nx] - rLoArr[Nx] > 1e-4) {
+        g.save();
+        g.strokeStyle = dark ? "#2dd4bf" : "#0f766e";
+        g.lineWidth = 2.2;
+        g.beginPath();
+        for (let j = 0; j <= Nt; j++) {
+          const p = pr(...V_hi[Nx][j]);
+          g[j ? "lineTo" : "moveTo"](p[0], p[1]);
+        }
+        g.stroke();
+        g.restore();
+      }
+
+      // 3. Generating profile curve at t = 0 (thick vibrant cyan)
+      g.save();
+      g.strokeStyle = dark ? "#38bdf8" : "#0284c7";
+      g.lineWidth = 3;
+      g.lineCap = "round";
+      g.beginPath();
+      for (let i = 0; i < run.xs.length; i++) {
+        const p = w(run.xs[i], run.hi[i], 0);
+        g[i ? "lineTo" : "moveTo"](p[0], p[1]);
+      }
+      g.stroke();
+      if (run.lo.some(r => Math.abs(r - axC) > 1e-4)) {
+        g.lineWidth = 1.8;
+        g.strokeStyle = dark ? "rgba(56, 189, 248, 0.72)" : "rgba(2, 132, 199, 0.72)";
+        g.beginPath();
+        for (let i = 0; i < run.xs.length; i++) {
+          const p = w(run.xs[i], run.lo[i], 0);
+          g[i ? "lineTo" : "moveTo"](p[0], p[1]);
+        }
+        g.stroke();
+      }
+      g.restore();
+
+      // 4. Subtle bottom profile curve at t = PI (opposite side outline)
+      g.save();
+      g.strokeStyle = dark ? "rgba(45, 212, 191, 0.45)" : "rgba(15, 118, 110, 0.40)";
+      g.lineWidth = 1.8;
+      g.beginPath();
+      for (let i = 0; i < run.xs.length; i++) {
+        const p = w(run.xs[i], run.hi[i], PI);
+        g[i ? "lineTo" : "moveTo"](p[0], p[1]);
       }
       g.stroke();
       g.restore();
     }
 
-    // Central axis of revolution INSIDE solid (dashed line)
-    g.save();
-    g.strokeStyle = dark ? "rgba(148, 163, 184, 0.65)" : "rgba(100, 116, 139, 0.65)";
-    g.lineWidth = 1.6;
-    g.strokeStyle = isShifted ? (dark ? "#60a5fa" : "#2563eb") : (dark ? "rgba(148, 163, 184, 0.65)" : "rgba(100, 116, 139, 0.65)");
-    g.lineWidth = isShifted ? 2.1 : 1.6;
-    g.setLineDash([6, 5]);
-    let axLblPt = null;
-    if (!isY) {
-      if (X) {
-        const pA = pr(uMin, 0, 0), pB = pr(uMax, 0, 0);
-        const pA = pr(uMin, 0, axC), pB = pr(uMax, 0, axC);
-        g.beginPath(); g.moveTo(pA[0], pA[1]); g.lineTo(pB[0], pB[1]); g.stroke();
-        axLblPt = pB;
-      } else {
-        const pA = pr(0, 0, Math.min(0, ymin)), pB = pr(0, 0, Math.max(0, ymax));
-        const pA = pr(axC, 0, Math.min(0, ymin)), pB = pr(axC, 0, Math.max(0, ymax));
-        g.beginPath(); g.moveTo(pA[0], pA[1]); g.lineTo(pB[0], pB[1]); g.stroke();
-        axLblPt = pB;
-      }
-    } else {
-      if (!X) {
-        const pA = pr(0, 0, uMin), pB = pr(0, 0, uMax);
-        const pA = pr(axC, 0, uMin), pB = pr(axC, 0, uMax);
-        g.beginPath(); g.moveTo(pA[0], pA[1]); g.lineTo(pB[0], pB[1]); g.stroke();
-        axLblPt = pB;
-      } else {
-        const pA = pr(Math.min(0, ymin), 0, 0), pB = pr(Math.max(0, ymax), 0, 0);
-        const pA = pr(Math.min(0, ymin), 0, axC), pB = pr(Math.max(0, ymax), 0, axC);
-        g.beginPath(); g.moveTo(pA[0], pA[1]); g.lineTo(pB[0], pB[1]); g.stroke();
-        axLblPt = pB;
-      }
-    }
-    g.setLineDash([]);
-    if (isShifted && axLblPt) {
-      g.font = "600 12px ui-monospace, 'Cascadia Code', Menlo, Consolas, monospace";
-      g.fillStyle = dark ? "#93c5fd" : "#1d4ed8";
-      g.fillText(axisName, axLblPt[0] + 6, axLblPt[1] - 6);
-    }
-    g.restore();
-
-    const mainRun = activeRuns.reduce((best, r) => (r.b - r.a > best.b - best.a ? r : best), activeRuns[0]);
-
-    const regRun = (run, t) => {
-      const ps = run.xs.map((x, i) => w(x, run.hi[i], t)).concat(run.xs.map((x, i) => w(x, run.lo[i], t)).reverse());
+    // Leader line helper
+    const drawLeader = (txt, tx, ty, targetX, targetY, col, font = "italic 14px 'Times New Roman', Cambria, Georgia, serif") => {
+      g.save();
+      g.font = font;
+      g.fillStyle = col;
+      g.strokeStyle = col;
+      g.lineWidth = 1.3;
+      const tw = g.measureText(txt).width;
+      let sx = tx, sy = ty;
+      if (targetX > tx + tw) { sx = tx + tw + 3; sy = ty - 4; }
+      else if (targetX < tx) { sx = tx - 3; sy = ty - 4; }
+      else { sx = tx + tw / 2; sy = targetY > ty ? ty + 2 : ty - 12; }
       g.beginPath();
-      ps.forEach((p, i) => g[i ? "lineTo" : "moveTo"](p[0], p[1]));
-      g.closePath();
+      g.moveTo(sx, sy);
+      g.lineTo(targetX, targetY);
+      g.stroke();
+      g.fillText(txt, tx, ty);
+      g.restore();
     };
 
-    if (ang < 1e-4) {
-      // 0° sweep angle: Show 2D cross-section on plane
+    // Textbook annotations
+    // A. Curve label
+    const uCv = mainRun.a + 0.35 * (mainRun.b - mainRun.a);
+    const cCv = evalAt(uCv);
+    const pCv = w(uCv, cCv.h, 0);
+    const isCvClipped = hasDepHi && cCv.dU < cCv.rawU - 1e-9;
+    drawLeader((!isY ? "y = " : "x = ") + prettyMath(isCvClipped ? depHiStr : cleanRevExpr(v(4))), pCv[0] - 50, pCv[1] - 25, pCv[0], pCv[1], dark ? "#38bdf8" : "#0284c7");
+
+    // B. Slice annotations
+    if (showSlice) {
+      const pCenter = !isY && X ? pr(uSlice, 0, axC) : isY && !X ? pr(axC, 0, uSlice) : w(uSlice, axC, 0);
+      const pOuter = w(uSlice, rSliceOuter, 0);
+      const pInner = Math.abs(rSliceInner - axC) > 1e-4 ? w(uSlice, rSliceInner, 0) : null;
+      const purple = dark ? "#c084fc" : "#9333ea";
+
+      // Purple radius segment
       g.save();
-      for (const run of activeRuns) {
-        regRun(run, 0);
-        g.fillStyle = dark ? "rgba(249, 115, 22, 0.45)" : "rgba(228, 87, 46, 0.40)";
-        g.fill();
-        g.strokeStyle = dark ? "#fb923c" : "#e4572e";
-        g.lineWidth = 2.4;
-        g.stroke();
+      g.strokeStyle = purple;
+      g.lineWidth = 2.5;
+      g.beginPath();
+      g.moveTo(pInner ? pInner[0] : pCenter[0], pInner ? pInner[1] : pCenter[1]);
+      g.lineTo(pOuter[0], pOuter[1]);
+      g.stroke();
 
-        g.strokeStyle = dark ? "rgba(251, 146, 60, 0.35)" : "rgba(228, 87, 46, 0.3)";
-        g.lineWidth = 1;
+      // Purple dots at ends
+      [pCenter, pOuter].forEach(p => {
+        g.fillStyle = purple;
+        g.strokeStyle = dark ? "#0f172a" : "#fff";
+        g.lineWidth = 1.5;
         g.beginPath();
-        const nh = Math.max(6, Math.round(20 * (run.b - run.a) / (b - a)));
-        const lastIdx = run.xs.length - 1;
-        for (let i = 0; i <= nh; i++) {
-          const idx = Math.min(lastIdx, Math.round(i * lastIdx / nh));
-          const p1 = w(run.xs[idx], run.lo[idx], 0);
-          const p2 = w(run.xs[idx], run.hi[idx], 0);
-          g.moveTo(p1[0], p1[1]);
-          g.lineTo(p2[0], p2[1]);
-        }
-        g.stroke();
-      }
-
-      const midI = Math.round((mainRun.xs.length - 1) / 2);
-      const mMid = w(mainRun.xs[midI], (mainRun.hi[midI] + mainRun.lo[midI]) / 2, 0);
-      g.fillStyle = dark ? "#fdba74" : "#c2410c";
-      g.font = "bold 12px Inter, -apple-system, sans-serif";
-      g.fillText("Shaded Region R", mMid[0] + 8, mMid[1] - 8);
+        g.arc(p[0], p[1], 4.5, 0, TAU);
+        g.fill(); g.stroke();
+      });
       g.restore();
-    } else {
-      // ang >= 1e-4: Revolved 3D solid!
-      const quads = [];
-      const Nt = Math.max(12, Math.min(52, Math.round(52 * ang / TAU)));
-      const runMeshes = [];
 
-      const addQuad = (p00, p10, p11, p01, type, baseHue, baseSat, baseLum, alpha, strokeCol = null) => {
-        const ux = p10[0] - p00[0], uy = p10[1] - p00[1], uz = p10[2] - p00[2];
-        const vx = p01[0] - p00[0], vy = p01[1] - p00[1], vz = p01[2] - p00[2];
-        let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-        const nLen = Math.hypot(nx, ny, nz) || 1;
-        nx /= nLen; ny /= nLen; nz /= nLen;
-        const diff = Math.max(0.24, Math.min(1.0, 0.44 + 0.56 * Math.abs(0.38 * nx - 0.52 * ny + 0.77 * nz)));
-        const q00 = pr(...p00), q10 = pr(...p10), q11 = pr(...p11), q01 = pr(...p01);
-        const avgDepth = (q00[2] + q10[2] + q11[2] + q01[2]) / 4;
-        const lum = Math.round(dark ? baseLum * 0.88 + 24 * diff : baseLum + 18 * diff);
-        const fill = "hsla(" + baseHue + ", " + baseSat + "%, " + lum + "%, " + alpha + ")";
-        quads.push({ pts: [q00, q10, q11, q01], depth: avgDepth, fill, stroke: strokeCol, type });
-      };
+      // R(x) label with leader line
+      const midR = [(pCenter[0] + pOuter[0]) / 2, (pCenter[1] + pOuter[1]) / 2];
+      const isOuterClipped = hasDepHi && cSlice.dU < cSlice.rawU - 1e-9;
+      const rValExpr = prettyMath(isOuterClipped ? depHiStr : cleanRevExpr(v(4)));
+      const rLabelTxt = isShifted ? "R(" + varName + ") = " + F(Math.abs(rSliceOuter - axC)) : "R(" + varName + ") = " + rValExpr;
+      drawLeader(rLabelTxt, midR[0] + 35, midR[1] - 18, midR[0], midR[1], dark ? "#c084fc" : "#7c3aed");
 
-      for (const run of activeRuns) {
-        const Nx = Math.min(36, run.xs.length - 1);
-        const lastIdx = run.xs.length - 1;
-        const V_hi = [], V_lo = [], rLoArr = [], rHiArr = [];
+      // "Disk" or "Washer" label with leader line
+      const tDiskFace = !isY && X ? 5 * PI / 6 : PI / 3;
+      const pDiskFace = w(uSlice, axC + (rSliceOuter - axC) * 0.6, tDiskFace);
+      drawLeader(Math.abs(rSliceInner - axC) > 1e-4 ? "Washer" : "Disk", pDiskFace[0] - 55, pDiskFace[1] + 30, pDiskFace[0], pDiskFace[1], dark ? "#fb7185" : "#be123c", "bold 12px Inter, sans-serif");
 
-        for (let i = 0; i <= Nx; i++) {
-          V_hi[i] = [];
-          V_lo[i] = [];
-          const idx = Math.min(lastIdx, Math.round(i * lastIdx / Nx));
-          const u = run.xs[idx], rH = run.hi[idx], rL = run.lo[idx];
-          rLoArr.push(rL);
-          rHiArr.push(rH);
-          for (let j = 0; j <= Nt; j++) {
-            const t = ang * j / Nt;
-            V_hi[i][j] = pt3(u, rH, t);
-            V_lo[i][j] = pt3(u, rL, t);
-          }
-        }
-        runMeshes.push({ run, Nx, V_hi, V_lo, rLoArr, rHiArr });
+      // Axis position mark (x or y)
+      g.save();
+      g.font = "italic 13px 'Times New Roman', Cambria, Georgia, serif";
+      g.fillStyle = dark ? "#e2e8f0" : "#1e293b";
+      g.textAlign = "center";
+      g.textBaseline = "top";
+      if (!isY && X) g.fillText(varName, pCenter[0], pCenter[1] + 6);
+      else g.fillText(varName, pCenter[0] - 14, pCenter[1] - 4);
+      g.restore();
+    }
 
-        // Outer swept surface (translucent seafoam / mint glass like textbook)
-        for (let i = 0; i < Nx; i++) {
-          const hue = Math.round(168 + 12 * (i / Nx));
-          for (let j = 0; j < Nt; j++) {
-            addQuad(V_hi[i][j], V_hi[i + 1][j], V_hi[i + 1][j + 1], V_hi[i][j + 1],
-              'outer', hue, 62, dark ? 42 : 62, dark ? 0.42 : 0.35, null);
-          }
-        }
+    // C. End cap red line & label b
+    const cEnd = evalAt(mainRun.b);
+    const pEndA = !isY && X ? pr(mainRun.b, 0, axC) : isY && !X ? pr(axC, 0, mainRun.b) : w(mainRun.b, axC, 0);
+    const pEndT = w(mainRun.b, cEnd.h, 0);
+    g.save();
+    g.strokeStyle = dark ? "#fb7185" : "#dc2626";
+    g.lineWidth = 2.2;
+    g.beginPath();
+    g.moveTo(pEndA[0], pEndA[1]);
+    g.lineTo(pEndT[0], pEndT[1]);
+    g.stroke();
 
-        // Inner swept surface (washer hole)
-        const hasHole = rLoArr.some(r => Math.abs(r) > 1e-4);
-        const hasHole = rLoArr.some(r => Math.abs(r - axC) > 1e-4);
-        if (hasHole) {
-          for (let i = 0; i < Nx; i++) {
-            if (Math.abs(rLoArr[i]) < 1e-5 && Math.abs(rLoArr[i + 1]) < 1e-5) continue;
-            if (Math.abs(rLoArr[i] - axC) < 1e-5 && Math.abs(rLoArr[i + 1] - axC) < 1e-5) continue;
-            for (let j = 0; j < Nt; j++) {
-              addQuad(V_lo[i][j], V_lo[i + 1][j], V_lo[i + 1][j + 1], V_lo[i][j + 1],
-                'inner', 210, 65, 42, dark ? 0.70 : 0.60, null);
-            }
-          }
-        }
+    g.font = "italic 13px 'Times New Roman', Cambria, Georgia, serif";
+    g.fillStyle = dark ? "#e2e8f0" : "#1e293b";
+    g.textAlign = "center";
+    g.textBaseline = "top";
+    const endLbl = hasDepClip && Math.abs(mainRun.b - b) > 1e-6 ? F(mainRun.b) : prettyMath(v(2));
+    if (!isY && X) g.fillText(endLbl, pEndA[0], pEndA[1] + 6);
+    else g.fillText(endLbl, pEndA[0] - 14, pEndA[1] - 4);
+    g.restore();
+  }
 
-        // End cap at run.a
-        if (rHiArr[0] - rLoArr[0] > 1e-4) {
-          for (let j = 0; j < Nt; j++) {
-            addQuad(V_lo[0][j], V_hi[0][j], V_hi[0][j + 1], V_lo[0][j + 1],
-              'capA', 165, 50, dark ? 45 : 65, dark ? 0.48 : 0.40, null);
-          }
-        }
+  // Coordinate axes with arrows
+  g.save();
+  g.lineWidth = 1.4;
+  g.strokeStyle = dark ? "#94a3b8" : "#475569";
+  g.fillStyle = dark ? "#cbd5e1" : "#1e293b";
+  const E_x = Math.max(Math.abs(bx[1]), Math.abs(bx[0])) * 1.25 + 0.5;
+  const E_z = Math.max(Math.abs(bx[5]), Math.abs(bx[4])) * 1.25 + 0.5;
 
-        // End cap at run.b (translucent face, NO quad spokes)
-        if (rHiArr[Nx] - rLoArr[Nx] > 1e-4) {
-          for (let j = 0; j < Nt; j++) {
-            addQuad(V_lo[Nx][j], V_hi[Nx][j], V_hi[Nx][j + 1], V_lo[Nx][j + 1],
-              'capB', 165, 50, dark ? 45 : 65, dark ? 0.48 : 0.40, null);
-          }
-        }
+  const arrH = (s, e, lbl) => {
+    const dx = e[0] - s[0], dy = e[1] - s[1], ln = Math.hypot(dx, dy) || 1;
+    const nx = dx / ln, ny = dy / ln;
+    g.beginPath(); g.moveTo(s[0], s[1]); g.lineTo(e[0], e[1]); g.stroke();
+    g.beginPath(); g.moveTo(e[0], e[1]);
+    g.lineTo(e[0] - nx * 9 + ny * 4, e[1] - ny * 9 - nx * 4);
+    g.lineTo(e[0] - nx * 9 - ny * 4, e[1] - ny * 9 + nx * 4);
+    g.closePath(); g.fill();
+    if (lbl) {
+      g.font = "italic bold 15px 'Times New Roman', Cambria, Georgia, serif";
+      g.fillText(lbl, e[0] + nx * 12, e[1] + ny * 12 + 4);
+    }
+  };
 
-        // Cross-section faces (partial sweep only)
-        if (!full) {
-          for (let i = 0; i < Nx; i++) {
-            addQuad(V_lo[i][0], V_lo[i + 1][0], V_hi[i + 1][0], V_hi[i][0],
-              'cross0', 24, 85, 50, dark ? 0.86 : 0.78, dark ? "rgba(249,115,22,0.4)" : "rgba(228,87,46,0.35)");
-            addQuad(V_lo[i][Nt], V_lo[i + 1][Nt], V_hi[i + 1][Nt], V_hi[i][Nt],
-              'crossAng', 24, 85, 50, dark ? 0.86 : 0.78, dark ? "rgba(249,115,22,0.4)" : "rgba(228,87,46,0.35)");
-          }
-        }
+  const o0 = pr(0, 0, 0);
+
+  // Negative axis stems
+  g.save();
+  g.strokeStyle = dark ? "rgba(148, 163, 184, 0.4)" : "rgba(100, 116, 139, 0.35)";
+  const pNegX = pr(-E_x * 0.15, 0, 0);
+  g.beginPath(); g.moveTo(pNegX[0], pNegX[1]); g.lineTo(o0[0], o0[1]); g.stroke();
+  const pNegZ = pr(0, 0, -E_z * 0.15);
+  g.beginPath(); g.moveTo(pNegZ[0], pNegZ[1]); g.lineTo(o0[0], o0[1]); g.stroke();
+  g.restore();
+
+  // Positive X-axis (horizontal)
+  if (!isY && X && !isShifted) {
+    arrH(pr(uMax, 0, 0), pr(E_x, 0, 0), "x");
+  } else {
+    arrH(o0, pr(E_x, 0, 0), "x");
+  }
+
+  // Positive Z-axis (vertical y-axis in standard 2D notation)
+  if (isY && !X && !isShifted) {
+    arrH(pr(0, 0, uMax), pr(0, 0, E_z), "y");
+  } else {
+    arrH(o0, pr(0, 0, E_z), "y");
+  }
+  g.restore();
+
+  // Origin "0" label
+  g.save();
+  g.font = "italic 13px 'Times New Roman', Cambria, Georgia, serif";
+  g.fillStyle = dark ? "#cbd5e1" : "#334155";
+  g.textAlign = "right";
+  g.textBaseline = "top";
+  g.fillText("0", o0[0] - 6, o0[1] + 4);
+  g.restore();
+}
+function gr2(a, b, gl, fu, activeRuns, isY = false, depMeta = {}, axC = 0, axisName = "") {
+  const { hasDepLo = false, hasDepHi = false, depLo, depHi, depLoStr = "", depHiStr = "", depVar = isY ? "x" : "y" } = depMeta;
+  const mx = S.ax === "x";
+  let r0 = 0, r1 = 0;
+  for (const run of activeRuns) {
+    run.lo.forEach(r => { if (isFinite(r)) r0 = Math.min(r0, r); });
+    run.hi.forEach(r => { if (isFinite(r)) r1 = Math.max(r1, r); });
+  }
+
+  const u0 = Math.min(0, a), u1 = Math.max(0, b);
+  let x0 = !isY ? u0 : r0, x1 = !isY ? u1 : r1;
+  let y0 = !isY ? r0 : u0, y1 = !isY ? r1 : u1;
+  if (mx) {
+    y0 = Math.min(y0, axC, 2 * axC - y1);
+    y1 = Math.max(y1, axC, 2 * axC - y0);
+  } else {
+    x0 = Math.min(x0, axC, 2 * axC - x1);
+    x1 = Math.max(x1, axC, 2 * axC - x0);
+  }
+  const p = .2 * Math.max(x1 - x0, y1 - y0, 1);
+  const X0 = x0 - p, X1 = x1 + p, Y0 = y0 - p, Y1 = y1 + p;
+  const key = [a, b, r0, r1, S.ax, axC, isY ? "y" : "x", depLoStr, depHiStr].join();
+  if (V.k2 !== key) {
+    V.k2 = key;
+    const q = win(X0, X1, Y0, Y1);
+    V.s = q.X(1) - q.X(0);
+    V.cx = (X0 + X1) / 2;
+    V.cy = (Y0 + Y1) / 2;
+  }
+  const sv = V.s;
+  const T = { X: x => W / 2 + (x - V.cx) * sv, Y: y => H / 2 - (y - V.cy) * sv };
+  const VX0 = V.cx - W / 2 / sv, VX1 = V.cx + W / 2 / sv;
+  const VY0 = V.cy - H / 2 / sv, VY1 = V.cy + H / 2 / sv;
+
+  const dark = isDark();
+  clear();
+  gridV(T, VX0, VX1, VY0, VY1);
+
+  const pt2 = (u, r) => !isY ? [T.X(u), T.Y(r)] : [T.X(r), T.Y(u)];
+
+  // Guide curves
+  g.save();
+  g.strokeStyle = dark ? "#64748b" : "#6b7f90";
+  g.lineWidth = 1.5;
+  g.setLineDash([6, 4]);
+  [gl, fu].forEach(f => {
+    g.beginPath();
+    let on = 0;
+    const uSpan0 = !isY ? VX0 : VY0, uSpan1 = !isY ? VX1 : VY1;
+    for (let i = 0; i <= 300; i++) {
+      const u = uSpan0 + (uSpan1 - uSpan0) * i / 300, r = f(u);
+      if (!isFinite(r)) { on = 0; continue; }
+      const p2 = pt2(u, r);
+      g[on ? "lineTo" : "moveTo"](p2[0], p2[1]);
+      on = 1;
+    }
+    g.stroke();
+  });
+  g.restore();
+
+  // Optional secondary limit boundary lines/curves
+  if (hasDepLo || hasDepHi) {
+    const uSpan0 = !isY ? VX0 : VY0, uSpan1 = !isY ? VX1 : VY1;
+    g.save();
+    g.strokeStyle = dark ? "rgba(251, 113, 133, 0.78)" : "rgba(225, 29, 72, 0.72)";
+    g.fillStyle = dark ? "#fda4af" : "#be123c";
+    g.lineWidth = 1.6;
+    g.setLineDash([5, 5]);
+    g.font = "italic 600 12.5px 'Times New Roman', Cambria, Georgia, serif";
+    const drawLimit = (onFlag, fn, str, isHi) => {
+      if (!onFlag || !fn) return;
+      g.beginPath();
+      let on = 0, labelPt = null;
+      for (let i = 0; i <= 200; i++) {
+        const u = uSpan0 + (uSpan1 - uSpan0) * i / 200, r = fn(u);
+        if (!isFinite(r)) { on = 0; continue; }
+        const q = pt2(u, r);
+        g[on ? "lineTo" : "moveTo"](q[0], q[1]);
+        on = 1;
+        if (i === 170) labelPt = q;
       }
+      g.stroke();
+      if (labelPt) {
+        const lbl = depVar + " = " + prettyMath(str);
+        if (!isY) g.fillText(lbl, Math.min(W - 64, Math.max(8, labelPt[0] - 28)), labelPt[1] + (isHi ? -6 : 14));
+        else g.fillText(lbl, Math.min(W - 64, Math.max(8, labelPt[0] + (isHi ? 6 : -44))), Math.min(H - 8, Math.max(14, labelPt[1])));
+      }
+    };
+    drawLimit(hasDepLo, depLo, depLoStr, false);
+    drawLimit(hasDepHi, depHi, depHiStr, true);
+    g.restore();
+  }
 
-      // Representative Disk/Washer Slice (directly shown after revolution completes)
-      const uSlice = mainRun.a + (mainRun.b - mainRun.a) * 0.55;
-      const cSlice = evalAt(uSlice);
-      const rSliceOuter = cSlice.h;
-      const rSliceInner = cSlice.l;
-      const showSlice = full && cSlice.active && (Math.abs(rSliceOuter) > 1e-4 || Math.abs(rSliceInner) > 1e-4);
-      const showSlice = full && cSlice.active && (Math.abs(rSliceOuter - axC) > 1e-4 || Math.abs(rSliceInner - axC) > 1e-4);
-      const Nsl = 36;
-      const sAng = full ? TAU : ang;
-      const SF_hi = [], SF_lo = [], SB_hi = [], SB_lo = [];
+  // Revolved reflection copy across axis
+  {
+    const ref = (x, y) => mx ? [T.X(x), T.Y(2 * axC - y)] : [T.X(2 * axC - x), T.Y(y)];
+    const ptRef = (u, r) => !isY ? ref(u, r) : ref(r, u);
 
-      if (showSlice) {
-        const duS = Math.max(0.035 * (mainRun.b - mainRun.a), 0.08);
-        const uS1 = Math.max(mainRun.a, uSlice - duS / 2);
-        const uS2 = Math.min(mainRun.b, uSlice + duS / 2);
-        for (let j = 0; j <= Nsl; j++) {
-          const t = sAng * j / Nsl;
-          SF_hi[j] = pt3(uS2, rSliceOuter, t);
-          SF_lo[j] = pt3(uS2, rSliceInner, t);
-          SB_hi[j] = pt3(uS1, rSliceOuter, t);
-          SB_lo[j] = pt3(uS1, rSliceInner, t);
-        }
-        for (let j = 0; j < Nsl; j++) {
-          // Front face (translucent rose/salmon)
-          addQuad(SF_lo[j], SF_hi[j], SF_hi[j + 1], SF_lo[j + 1],
-            'sliceFront', 350, 84, dark ? 56 : 68, dark ? 0.65 : 0.52, null);
-          // Back face
-          addQuad(SB_lo[j + 1], SB_hi[j + 1], SB_hi[j], SB_lo[j],
-            'sliceBack', 350, 78, dark ? 48 : 64, dark ? 0.52 : 0.42, null);
-          // Outer rim
-          addQuad(SB_hi[j], SF_hi[j], SF_hi[j + 1], SB_hi[j + 1],
-            'sliceRim', 350, 88, dark ? 58 : 60, dark ? 0.75 : 0.62, null);
-          // Inner rim (washer)
-          if (Math.abs(rSliceInner) > 1e-4) {
-            if (Math.abs(rSliceInner - axC) > 1e-4) {
-              addQuad(SF_lo[j], SB_lo[j], SB_lo[j + 1], SF_lo[j + 1],
-                'sliceInner', 215, 60, dark ? 40 : 50, dark ? 0.65 : 0.55, null);
-            }
-          }
-        }
+    for (const run of activeRuns) {
+      const { xs, lo, hi } = run;
+      g.beginPath();
+      for (let i = 0; i < xs.length; i++) {
+        const q = ptRef(xs[i], hi[i]);
+        g[i ? "lineTo" : "moveTo"](q[0], q[1]);
+      }
+      for (let i = xs.length - 1; i >= 0; i--) {
+        const q = ptRef(xs[i], lo[i]);
+        g.lineTo(q[0], q[1]);
+      }
+      g.closePath();
+      g.fillStyle = dark ? "rgba(20, 184, 166, 0.28)" : "rgba(15, 118, 110, 0.25)";
+      g.fill();
+      g.strokeStyle = dark ? "#2dd4bf" : "#0f766e";
+      g.lineWidth = 2;
+      g.stroke();
 
-        // Depth sort and render all quads
-        quads.sort((A, B) => B.depth - A.depth);
-        g.save();
-        for (const q of quads) {
-          g.beginPath();
-          g.moveTo(q.pts[0][0], q.pts[0][1]);
-          g.lineTo(q.pts[1][0], q.pts[1][1]);
-          g.lineTo(q.pts[2][0], q.pts[2][1]);
-          g.lineTo(q.pts[3][0], q.pts[3][1]);
-          g.closePath();
-          g.fillStyle = q.fill;
-          g.fill();
-        }
-        g.restore();
+      // Strips connecting original region to revolved copy
+      g.save();
+      g.strokeStyle = dark ? "rgba(45, 212, 191, 0.35)" : "rgba(15, 118, 110, 0.35)";
+      g.lineWidth = 1;
+      g.beginPath();
+      for (let i = 0; i < xs.length; i += 3) {
+        const u = xs[i], rHi = hi[i], rLo = lo[i];
+        if (!isFinite(rHi) || !isFinite(rLo)) continue;
+        const A1 = ptRef(u, rHi), A2 = ptRef(u, rLo);
+        const B1 = pt2(u, rHi), B2 = pt2(u, rLo);
+        g.moveTo(A1[0], A1[1]); g.lineTo(A2[0], A2[1]);
+        g.moveTo(B1[0], B1[1]); g.lineTo(B2[0], B2[1]);
+      }
+      g.stroke();
+      g.restore();
+    }
 
-        // Outlines & Rims over the 3D solid
-        // 1. Slice front rim outline
-        if (showSlice && SF_hi.length) {
-          g.save();
-          g.strokeStyle = dark ? "#f43f5e" : "#e11d48";
-          g.lineWidth = 2.2;
-          g.beginPath();
-          for (let j = 0; j <= Nsl; j++) {
-            const p = pr(...SF_hi[j]);
-            g[j ? "lineTo" : "moveTo"](p[0], p[1]);
-          }
-          g.stroke();
-          if (Math.abs(rSliceInner) > 1e-4) {
-            if (Math.abs(rSliceInner - axC) > 1e-4) {
-              g.beginPath();
-              for (let j = 0; j <= Nsl; j++) {
-                const p = pr(...SF_lo[j]);
-                g[j ? "lineTo" : "moveTo"](p[0], p[1]);
-              }
-              g.stroke();
-            }
-            g.restore();
-          }
+    const lastRun = activeRuns[activeRuns.length - 1];
+    const m0 = ptRef(lastRun.b, lastRun.hi[lastRun.hi.length - 1]);
+    g.fillStyle = dark ? "#2dd4bf" : "#0f766e";
+    g.font = "bold 12px Inter, sans-serif";
+    g.fillText("Revolved copy", m0[0] + 6, m0[1] + 16);
+  }
 
-          // 2. End cap rim outlines & generating profiles for every active run
-          for (const m of runMeshes) {
-            const { run, Nx, V_hi, rLoArr, rHiArr } = m;
-            if (rHiArr[Nx] - rLoArr[Nx] > 1e-4) {
-              g.save();
-              g.strokeStyle = dark ? "#2dd4bf" : "#0f766e";
-              g.lineWidth = 2.2;
-              g.beginPath();
-              for (let j = 0; j <= Nt; j++) {
-                const p = pr(...V_hi[Nx][j]);
-                g[j ? "lineTo" : "moveTo"](p[0], p[1]);
-              }
-              g.stroke();
-              g.restore();
-            }
+  // Original shaded region R
+  for (const run of activeRuns) {
+    const { xs, lo, hi } = run;
+    g.beginPath();
+    for (let i = 0; i < xs.length; i++) {
+      const p2 = pt2(xs[i], hi[i]);
+      g[i ? "lineTo" : "moveTo"](p2[0], p2[1]);
+    }
+    for (let i = xs.length - 1; i >= 0; i--) {
+      const p2 = pt2(xs[i], lo[i]);
+      g.lineTo(p2[0], p2[1]);
+    }
+    g.closePath();
+    g.fillStyle = dark ? "rgba(249, 115, 22, 0.40)" : "rgba(228, 87, 46, 0.35)";
+    g.fill();
+    g.strokeStyle = dark ? "#fb923c" : "#e4572e";
+    g.lineWidth = 2.5;
+    g.stroke();
+  }
 
-            // 3. Generating profile curve at t = 0 (thick vibrant cyan)
-            g.save();
-            g.strokeStyle = dark ? "#38bdf8" : "#0284c7";
-            g.lineWidth = 3;
-            g.lineCap = "round";
-            g.beginPath();
-            for (let i = 0; i < run.xs.length; i++) {
-              const p = w(run.xs[i], run.hi[i], 0);
-              g[i ? "lineTo" : "moveTo"](p[0], p[1]);
-            }
-            g.stroke();
-            if (run.lo.some(r => Math.abs(r) > 1e-4)) {
-              if (run.lo.some(r => Math.abs(r - axC) > 1e-4)) {
-                g.lineWidth = 1.8;
-                g.strokeStyle = dark ? "rgba(56, 189, 248, 0.72)" : "rgba(2, 132, 199, 0.72)";
-                g.beginPath();
-                for (let i = 0; i < run.xs.length; i++) {
-                  const p = w(run.xs[i], run.lo[i], 0);
-                  g[i ? "lineTo" : "moveTo"](p[0], p[1]);
-                }
-                g.stroke();
-              }
-              g.restore();
+  // Axis of revolution
+  g.save();
+  g.strokeStyle = dark ? "#60a5fa" : "#2563eb";
+  g.lineWidth = 3;
+  g.setLineDash([10, 5]);
+  g.beginPath();
+  if (S.ax === "x") {
+    g.moveTo(T.X(VX0), T.Y(axC)); g.lineTo(T.X(VX1), T.Y(axC));
+  } else {
+    g.moveTo(T.X(axC), T.Y(VY0)); g.lineTo(T.X(axC), T.Y(VY1));
+  }
+  g.stroke();
+  g.restore();
 
-              // 4. Subtle bottom profile curve at t = PI (opposite side outline)
-              g.save();
-              g.strokeStyle = dark ? "rgba(45, 212, 191, 0.45)" : "rgba(15, 118, 110, 0.40)";
-              g.lineWidth = 1.8;
-              g.beginPath();
-              for (let i = 0; i < run.xs.length; i++) {
-                const p = w(run.xs[i], run.hi[i], PI);
-                g[i ? "lineTo" : "moveTo"](p[0], p[1]);
-              }
-              g.stroke();
-              g.restore();
-            }
-
-            // Leader line helper
-            const drawLeader = (txt, tx, ty, targetX, targetY, col, font = "italic 13px 'Times New Roman', Cambria, Georgia, serif") => {
-              g.save();
-              g.font = font;
-              g.fillStyle = col;
-              g.strokeStyle = col;
-              g.lineWidth = 1.3;
-              const tw = g.measureText(txt).width;
-              let sx = tx, sy = ty;
-              if (targetX > tx + tw) { sx = tx + tw + 3; sy = ty - 4; }
-              else if (targetX < tx) { sx = tx - 3; sy = ty - 4; }
-              else { sx = tx + tw / 2; sy = targetY > ty ? ty + 2 : ty - 12; }
-              g.beginPath();
-              g.moveTo(sx, sy);
-              g.lineTo(targetX, targetY);
-              g.stroke();
-              g.fillText(txt, tx, ty);
-              g.restore();
-            };
-
-            // Textbook annotations
-            // A. Curve label
-            const uCv = mainRun.a + 0.35 * (mainRun.b - mainRun.a);
-            const cCv = evalAt(uCv);
-            const pCv = w(uCv, cCv.h, 0);
-            const isCvClipped = hasDepHi && cCv.dU < cCv.rawU - 1e-9;
-            drawLeader((!isY ? "y = " : "x = ") + (isCvClipped ? depHiStr : cleanRevExpr(v(4))), pCv[0] - 50, pCv[1] - 25, pCv[0], pCv[1], dark ? "#38bdf8" : "#0284c7");
-
-            // B. Slice annotations
-            if (showSlice) {
-              const pCenter = !isY && X ? pr(uSlice, 0, 0) : isY && !X ? pr(0, 0, uSlice) : w(uSlice, 0, 0);
-              const pCenter = !isY && X ? pr(uSlice, 0, axC) : isY && !X ? pr(axC, 0, uSlice) : w(uSlice, axC, 0);
-              const pOuter = w(uSlice, rSliceOuter, 0);
-              const pInner = Math.abs(rSliceInner) > 1e-4 ? w(uSlice, rSliceInner, 0) : null;
-              const pInner = Math.abs(rSliceInner - axC) > 1e-4 ? w(uSlice, rSliceInner, 0) : null;
-              const purple = dark ? "#c084fc" : "#9333ea";
-
-              // Purple radius segment
-              g.save();
-              g.strokeStyle = purple;
-              g.lineWidth = 2.5;
-              g.beginPath();
-              g.moveTo(pInner ? pInner[0] : pCenter[0], pInner ? pInner[1] : pCenter[1]);
-              g.lineTo(pOuter[0], pOuter[1]);
-              g.stroke();
-
-              // Purple dots at ends
-              [pCenter, pOuter].forEach(p => {
-                g.fillStyle = purple;
-                g.strokeStyle = dark ? "#0f172a" : "#fff";
-                g.lineWidth = 1.5;
-                g.beginPath();
-                g.arc(p[0], p[1], 4.5, 0, TAU);
-                g.fill(); g.stroke();
-              });
-              g.restore();
-
-              // R(x) label with leader line
-              const midR = [(pCenter[0] + pOuter[0]) / 2, (pCenter[1] + pOuter[1]) / 2];
-              const isOuterClipped = hasDepHi && cSlice.dU < cSlice.rawU - 1e-9;
-              drawLeader("R(" + varName + ") = " + (isOuterClipped ? depHiStr : cleanRevExpr(v(4))), midR[0] + 35, midR[1] - 18, midR[0], midR[1], dark ? "#c084fc" : "#7c3aed");
-              const rValExpr = isOuterClipped ? depHiStr : cleanRevExpr(v(4));
-              const rLabelTxt = isShifted ? "R(" + varName + ") = " + F(Math.abs(rSliceOuter - axC)) : "R(" + varName + ") = " + rValExpr;
-              drawLeader(rLabelTxt, midR[0] + 35, midR[1] - 18, midR[0], midR[1], dark ? "#c084fc" : "#7c3aed");
-
-              // "Disk" or "Washer" label with leader line
-              const tDiskFace = !isY && X ? 5 * PI / 6 : PI / 3;
-              const pDiskFace = w(uSlice, rSliceOuter * 0.6, tDiskFace);
-              drawLeader(Math.abs(rSliceInner) > 1e-4 ? "Washer" : "Disk", pDiskFace[0] - 55, pDiskFace[1] + 30, pDiskFace[0], pDiskFace[1], dark ? "#fb7185" : "#be123c", "bold 12px Inter, sans-serif");
-              const pDiskFace = w(uSlice, axC + (rSliceOuter - axC) * 0.6, tDiskFace);
-              drawLeader(Math.abs(rSliceInner - axC) > 1e-4 ? "Washer" : "Disk", pDiskFace[0] - 55, pDiskFace[1] + 30, pDiskFace[0], pDiskFace[1], dark ? "#fb7185" : "#be123c", "bold 12px Inter, sans-serif");
-
-              // Axis position mark (x or y)
-              g.save();
-              g.font = "italic 13px 'Times New Roman', Cambria, Georgia, serif";
-              g.fillStyle = dark ? "#e2e8f0" : "#1e293b";
-              g.textAlign = "center";
-              g.textBaseline = "top";
-              if (!isY && X) g.fillText(varName, pCenter[0], pCenter[1] + 6);
-              else g.fillText(varName, pCenter[0] - 14, pCenter[1] - 4);
-              g.restore();
-            }
-
-            // C. End cap red line & label b
-            const cEnd = evalAt(mainRun.b);
-            const pEndA = !isY && X ? pr(mainRun.b, 0, 0) : isY && !X ? pr(0, 0, mainRun.b) : w(mainRun.b, 0, 0);
-            const pEndA = !isY && X ? pr(mainRun.b, 0, axC) : isY && !X ? pr(axC, 0, mainRun.b) : w(mainRun.b, axC, 0);
-            const pEndT = w(mainRun.b, cEnd.h, 0);
-            g.save();
-            g.strokeStyle = dark ? "#fb7185" : "#dc2626";
-            g.lineWidth = 2.2;
-            g.beginPath();
-            g.moveTo(pEndA[0], pEndA[1]);
-            g.lineTo(pEndT[0], pEndT[1]);
-            g.stroke();
-
-            g.font = "italic 13px 'Times New Roman', Cambria, Georgia, serif";
-            g.fillStyle = dark ? "#e2e8f0" : "#1e293b";
-            g.textAlign = "center";
-            g.textBaseline = "top";
-            const endLbl = hasDepClip && Math.abs(mainRun.b - b) > 1e-6 ? F(mainRun.b) : v(2);
-            if (!isY && X) g.fillText(endLbl, pEndA[0], pEndA[1] + 6);
-            else g.fillText(endLbl, pEndA[0] - 14, pEndA[1] - 4);
-            g.restore();
-          }
-
-          // Coordinate axes with arrows
-          g.save();
-          g.lineWidth = 1.4;
-          g.strokeStyle = dark ? "#94a3b8" : "#475569";
-          g.fillStyle = dark ? "#cbd5e1" : "#1e293b";
-          const E_x = Math.max(Math.abs(bx[1]), Math.abs(bx[0])) * 1.25 + 0.5;
-          const E_z = Math.max(Math.abs(bx[5]), Math.abs(bx[4])) * 1.25 + 0.5;
-
-          const arrH = (s, e, lbl) => {
-            const dx = e[0] - s[0], dy = e[1] - s[1], ln = Math.hypot(dx, dy) || 1;
-            const nx = dx / ln, ny = dy / ln;
-            g.beginPath(); g.moveTo(s[0], s[1]); g.lineTo(e[0], e[1]); g.stroke();
-            g.beginPath(); g.moveTo(e[0], e[1]);
-            g.lineTo(e[0] - nx * 9 + ny * 4, e[1] - ny * 9 - nx * 4);
-            g.lineTo(e[0] - nx * 9 - ny * 4, e[1] - ny * 9 + nx * 4);
-            g.closePath(); g.fill();
-            if (lbl) {
-              g.font = "italic bold 15px 'Times New Roman', Cambria, Georgia, serif";
-              g.fillText(lbl, e[0] + nx * 12, e[1] + ny * 12 + 4);
-            }
-          };
-
-          const o0 = pr(0, 0, 0);
-
-          // Negative axis stems
-          g.save();
-          g.strokeStyle = dark ? "rgba(148, 163, 184, 0.4)" : "rgba(100, 116, 139, 0.35)";
-          const pNegX = pr(-E_x * 0.15, 0, 0);
-          g.beginPath(); g.moveTo(pNegX[0], pNegX[1]); g.lineTo(o0[0], o0[1]); g.stroke();
-          const pNegZ = pr(0, 0, -E_z * 0.15);
-          g.beginPath(); g.moveTo(pNegZ[0], pNegZ[1]); g.lineTo(o0[0], o0[1]); g.stroke();
-          g.restore();
-
-          // Positive X-axis (horizontal)
-          if (!isY && X) {
-            if (!isY && X && !isShifted) {
-              arrH(pr(uMax, 0, 0), pr(E_x, 0, 0), "x");
-            } else {
-              arrH(o0, pr(E_x, 0, 0), "x");
-            }
-
-            // Positive Z-axis (vertical y-axis in standard 2D notation)
-            if (isY && !X) {
-              if (isY && !X && !isShifted) {
-                arrH(pr(0, 0, uMax), pr(0, 0, E_z), "y");
-              } else {
-                arrH(o0, pr(0, 0, E_z), "y");
-              }
-              g.restore();
-
-              // Origin "0" label
-              g.save();
-              g.font = "italic 13px 'Times New Roman', Cambria, Georgia, serif";
-              g.fillStyle = dark ? "#cbd5e1" : "#334155";
-              g.textAlign = "right";
-              g.textBaseline = "top";
-              g.fillText("0", o0[0] - 6, o0[1] + 4);
-              g.restore();
-            }
-            function gr2(a, b, gl, fu, activeRuns, isY = false, depMeta = {}) {
-              function gr2(a, b, gl, fu, activeRuns, isY = false, depMeta = {}, axC = 0, axisName = "") {
-                const { hasDepLo = false, hasDepHi = false, depLo, depHi, depLoStr = "", depHiStr = "", depVar = isY ? "x" : "y" } = depMeta;
-                const mx = S.ax === "x";
-                let r0 = 0, r1 = 0;
-                for (const run of activeRuns) {
-                  run.lo.forEach(r => { if (isFinite(r)) r0 = Math.min(r0, r); });
-                  run.hi.forEach(r => { if (isFinite(r)) r1 = Math.max(r1, r); });
-                }
-
-                const u0 = Math.min(0, a), u1 = Math.max(0, b);
-                const x0 = !isY ? u0 : r0, x1 = !isY ? u1 : r1;
-                const y0 = !isY ? r0 : u0, y1 = !isY ? r1 : u1;
-                let x0 = !isY ? u0 : r0, x1 = !isY ? u1 : r1;
-                let y0 = !isY ? r0 : u0, y1 = !isY ? r1 : u1;
-                if (mx) {
-                  y0 = Math.min(y0, axC, 2 * axC - y1);
-                  y1 = Math.max(y1, axC, 2 * axC - y0);
-                } else {
-                  x0 = Math.min(x0, axC, 2 * axC - x1);
-                  x1 = Math.max(x1, axC, 2 * axC - x0);
-                }
-                const p = .2 * Math.max(x1 - x0, y1 - y0, 1);
-                const X0 = x0 - p, X1 = x1 + p, Y0 = y0 - p, Y1 = y1 + p;
-                const key = [a, b, r0, r1, S.ax, isY ? "y" : "x", depLoStr, depHiStr].join();
-                const key = [a, b, r0, r1, S.ax, axC, isY ? "y" : "x", depLoStr, depHiStr].join();
-                if (V.k2 !== key) {
-                  V.k2 = key;
-                  const q = win(X0, X1, Y0, Y1);
-                  V.s = q.X(1) - q.X(0);
-                  V.cx = (X0 + X1) / 2;
-                  V.cy = (Y0 + Y1) / 2;
-                }
-                const sv = V.s;
-                const T = { X: x => W / 2 + (x - V.cx) * sv, Y: y => H / 2 - (y - V.cy) * sv };
-                const VX0 = V.cx - W / 2 / sv, VX1 = V.cx + W / 2 / sv;
-                const VY0 = V.cy - H / 2 / sv, VY1 = V.cy + H / 2 / sv;
-
-                const dark = isDark();
-                clear();
-                gridV(T, VX0, VX1, VY0, VY1);
-
-                const pt2 = (u, r) => !isY ? [T.X(u), T.Y(r)] : [T.X(r), T.Y(u)];
-
-                // Guide curves
-                g.save();
-                g.strokeStyle = dark ? "#64748b" : "#6b7f90";
-                g.lineWidth = 1.5;
-                g.setLineDash([6, 4]);
-                [gl, fu].forEach(f => {
-                  g.beginPath();
-                  let on = 0;
-                  const uSpan0 = !isY ? VX0 : VY0, uSpan1 = !isY ? VX1 : VY1;
-                  for (let i = 0; i <= 300; i++) {
-                    const u = uSpan0 + (uSpan1 - uSpan0) * i / 300, r = f(u);
-                    if (!isFinite(r)) { on = 0; continue; }
-                    const p2 = pt2(u, r);
-                    g[on ? "lineTo" : "moveTo"](p2[0], p2[1]);
-                    on = 1;
-                  }
-                  g.stroke();
-                });
-                g.restore();
-
-                // Optional secondary limit boundary lines/curves
-                if (hasDepLo || hasDepHi) {
-                  const uSpan0 = !isY ? VX0 : VY0, uSpan1 = !isY ? VX1 : VY1;
-                  g.save();
-                  g.strokeStyle = dark ? "rgba(251, 113, 133, 0.78)" : "rgba(225, 29, 72, 0.72)";
-                  g.fillStyle = dark ? "#fda4af" : "#be123c";
-                  g.lineWidth = 1.6;
-                  g.setLineDash([5, 5]);
-                  g.font = "600 11.5px ui-monospace, 'Cascadia Code', Menlo, Consolas, monospace";
-                  const drawLimit = (onFlag, fn, str, isHi) => {
-                    if (!onFlag || !fn) return;
-                    g.beginPath();
-                    let on = 0, labelPt = null;
-                    for (let i = 0; i <= 200; i++) {
-                      const u = uSpan0 + (uSpan1 - uSpan0) * i / 200, r = fn(u);
-                      if (!isFinite(r)) { on = 0; continue; }
-                      const q = pt2(u, r);
-                      g[on ? "lineTo" : "moveTo"](q[0], q[1]);
-                      on = 1;
-                      if (i === 170) labelPt = q;
-                    }
-                    g.stroke();
-                    if (labelPt) {
-                      const lbl = depVar + " = " + str;
-                      if (!isY) g.fillText(lbl, Math.min(W - 64, Math.max(8, labelPt[0] - 28)), labelPt[1] + (isHi ? -6 : 14));
-                      else g.fillText(lbl, Math.min(W - 64, Math.max(8, labelPt[0] + (isHi ? 6 : -44))), Math.min(H - 8, Math.max(14, labelPt[1])));
-                    }
-                  };
-                  drawLimit(hasDepLo, depLo, depLoStr, false);
-                  drawLimit(hasDepHi, depHi, depHiStr, true);
-                  g.restore();
-                }
-
-                // Revolved reflection copy across axis
-                {
-                  const mx = S.ax === "x";
-                  const ref = (x, y) => mx ? [T.X(x), T.Y(-y)] : [T.X(-x), T.Y(y)];
-                  const ref = (x, y) => mx ? [T.X(x), T.Y(2 * axC - y)] : [T.X(2 * axC - x), T.Y(y)];
-                  const ptRef = (u, r) => !isY ? ref(u, r) : ref(r, u);
-
-                  for (const run of activeRuns) {
-                    const { xs, lo, hi } = run;
-                    g.beginPath();
-                    for (let i = 0; i < xs.length; i++) {
-                      const q = ptRef(xs[i], hi[i]);
-                      g[i ? "lineTo" : "moveTo"](q[0], q[1]);
-                    }
-                    for (let i = xs.length - 1; i >= 0; i--) {
-                      const q = ptRef(xs[i], lo[i]);
-                      g.lineTo(q[0], q[1]);
-                    }
-                    g.closePath();
-                    g.fillStyle = dark ? "rgba(20, 184, 166, 0.28)" : "rgba(15, 118, 110, 0.25)";
-                    g.fill();
-                    g.strokeStyle = dark ? "#2dd4bf" : "#0f766e";
-                    g.lineWidth = 2;
-                    g.stroke();
-
-                    // Strips connecting original region to revolved copy
-                    g.save();
-                    g.strokeStyle = dark ? "rgba(45, 212, 191, 0.35)" : "rgba(15, 118, 110, 0.35)";
-                    g.lineWidth = 1;
-                    g.beginPath();
-                    for (let i = 0; i < xs.length; i += 3) {
-                      const u = xs[i], rHi = hi[i], rLo = lo[i];
-                      if (!isFinite(rHi) || !isFinite(rLo)) continue;
-                      const A1 = ptRef(u, rHi), A2 = ptRef(u, rLo);
-                      const B1 = pt2(u, rHi), B2 = pt2(u, rLo);
-                      g.moveTo(A1[0], A1[1]); g.lineTo(A2[0], A2[1]);
-                      g.moveTo(B1[0], B1[1]); g.lineTo(B2[0], B2[1]);
-                    }
-                    g.stroke();
-                    g.restore();
-                  }
-
-                  const lastRun = activeRuns[activeRuns.length - 1];
-                  const m0 = ptRef(lastRun.b, lastRun.hi[lastRun.hi.length - 1]);
-                  g.fillStyle = dark ? "#2dd4bf" : "#0f766e";
-                  g.font = "bold 12px Inter, sans-serif";
-                  g.fillText("Revolved copy", m0[0] + 6, m0[1] + 16);
-                }
-
-                // Original shaded region R
-                for (const run of activeRuns) {
-                  const { xs, lo, hi } = run;
-                  g.beginPath();
-                  for (let i = 0; i < xs.length; i++) {
-                    const p2 = pt2(xs[i], hi[i]);
-                    g[i ? "lineTo" : "moveTo"](p2[0], p2[1]);
-                  }
-                  for (let i = xs.length - 1; i >= 0; i--) {
-                    const p2 = pt2(xs[i], lo[i]);
-                    g.lineTo(p2[0], p2[1]);
-                  }
-                  g.closePath();
-                  g.fillStyle = dark ? "rgba(249, 115, 22, 0.40)" : "rgba(228, 87, 46, 0.35)";
-                  g.fill();
-                  g.strokeStyle = dark ? "#fb923c" : "#e4572e";
-                  g.lineWidth = 2.5;
-                  g.stroke();
-                }
-
-                // Axis of revolution
-                g.save();
-                g.strokeStyle = dark ? "#60a5fa" : "#2563eb";
-                g.lineWidth = 3;
-                g.setLineDash([10, 5]);
-                g.beginPath();
-                if (S.ax === "x") {
-                  g.moveTo(T.X(VX0), T.Y(0)); g.lineTo(T.X(VX1), T.Y(0));
-                  g.moveTo(T.X(VX0), T.Y(axC)); g.lineTo(T.X(VX1), T.Y(axC));
-                } else {
-                  g.moveTo(T.X(0), T.Y(VY0)); g.lineTo(T.X(0), T.Y(VY1));
-                  g.moveTo(T.X(axC), T.Y(VY0)); g.lineTo(T.X(axC), T.Y(VY1));
-                }
-                g.stroke();
-                g.restore();
-
-                g.fillStyle = dark ? "#93c5fd" : "#1d4ed8";
-                g.font = "bold 12px Inter, sans-serif";
-                const axTxt = axisName || (S.ax === "x" ? "x-axis" : "y-axis");
-                if (S.ax === "x") {
-                  g.fillText("axis of revolution (x-axis)", T.X(X0) + 8, T.Y(0) - 8);
-                  g.fillText("axis of revolution (" + axTxt + ")", T.X(X0) + 8, T.Y(axC) - 8);
-                } else {
-                  g.fillText("axis of revolution (y-axis)", T.X(0) + 8, T.Y(Y1) + 16);
-                  g.fillText("axis of revolution (" + axTxt + ")", T.X(axC) + 8, T.Y(Y1) + 16);
-                }
+  g.fillStyle = dark ? "#93c5fd" : "#1d4ed8";
+  g.font = "bold 12px Inter, sans-serif";
+  const axTxt = axisName || (S.ax === "x" ? "x-axis" : "y-axis");
+  if (S.ax === "x") {
+    g.fillText("axis of revolution (" + axTxt + ")", T.X(X0) + 8, T.Y(axC) - 8);
+  } else {
+    g.fillText("axis of revolution (" + axTxt + ")", T.X(axC) + 8, T.Y(Y1) + 16);
+  }
 
                 // Corner boundary points
                 const ptsToMark = [];
@@ -2940,7 +2929,6 @@ function drawRev() {
                 const sl = t => `<div class="field"><div class="slider-header"><label for="n">${t}</label><span class="slider-val" id="nv">14</span></div><input type="range" id="n" min="3" max="40" value="14"></div>`;
                 panel.innerHTML = S.mode === "polar" ? `<div class="field"><label for="quick-ex">Quick examples</label>${pills(list0, activeIdx)}</div><div id="cf">${cfP()}</div>${viewField("dv", "3", "2")}${sl("Wedges")}`
                   : S.mode === "tri" ? `<div class="field"><label>Coordinate system</label><div class="seg" id="sys"><button type="button" data-v="cart">Cartesian</button><button type="button" data-v="cyl">Cylindrical</button><button type="button" data-v="sph">Spherical</button></div></div><div class="field"><label for="quick-ex">Quick examples</label>${pills(list0, activeIdx)}</div><div id="cf">${fld(S.sys === "cyl" ? "f(r, θ, z) [use t for θ]" : S.sys === "sph" ? "f(ρ, θ, φ) [use p for ρ, t for θ, phi for φ]" : "f(x, y, z)", "c0", S.fxyz || "1", "e.g. 1, x+y+z, x^2+y^2+z^2") + cf3()}</div>${viewField("tv", "3", "2", "3D solid", "2D projection")}<div class="field" id="pl-field"${S.tv === "2" ? "" : ' style="display:none"'}><label>Projection plane</label><div class="seg" id="pl"><button type="button" data-v="xy">xy</button><button type="button" data-v="xz">xz</button><button type="button" data-v="yz">yz</button></div></div>`
-                    : S.mode === "rev" ? `<div class="field"><label for="quick-ex">Quick examples</label>${pills(list0, activeIdx)}</div><div id="cf">${cfR()}</div><div class="field"><label>Revolve about</label><div class="seg" id="ax"><button type="button" data-v="x">x-axis</button><button type="button" data-v="y">y-axis</button></div></div><div class="field"><div class="slider-header"><label for="ang">Sweep angle</label><span class="slider-val" id="angv">360°</span></div><input type="range" id="ang" min="0" max="360" value="360"></div>${viewField("vw", "3", "2", "3D solid", "2D graph")}<button type="button" class="btn" id="play">Play revolution</button>`
                       : S.mode === "rev" ? `<div class="field"><label for="quick-ex">Quick examples</label>${pills(list0, activeIdx)}</div><div id="cf">${cfR()}</div><div class="field"><label>Revolve about</label><div class="seg" id="ax"><button type="button" data-v="x">y = c (x-axis)</button><button type="button" data-v="y">x = c (y-axis)</button></div></div><div class="field"><label for="axc" id="axc-lbl">${S.ax === "y" ? "Axis line x = c (0 for y-axis)" : "Axis line y = c (0 for x-axis)"}</label><input id="axc" inputmode="none" value="0" placeholder="0" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Axis of revolution constant"></div><div class="field"><div class="slider-header"><label for="ang">Sweep angle</label><span class="slider-val" id="angv">360°</span></div><input type="range" id="ang" min="0" max="360" value="360"></div>${viewField("vw", "3", "2", "3D solid", "2D graph")}<button type="button" class="btn" id="play">Play revolution</button>`
                         : `<div class="field"><label for="quick-ex">Quick examples</label>${pills(list0, activeIdx)}</div><div id="cf">${cfC()}</div>${viewField("dv", "3", "2")}<div class="field"><label>Order of integration</label><div class="seg" id="ord"><button type="button" data-v="I">dy dx</button><button type="button" data-v="II">dx dy</button></div></div>${sl("Strips")}`;
                 if (selItem && selItem.v) selItem.v.forEach((v, i) => { const el = $("c" + (i + 1)); if (el) el.value = v });
@@ -3033,7 +3021,6 @@ function drawRev() {
                   else if (S.mode === "polar") S.frt = e.target.value;
                   else if (S.mode === "tri") S.fxyz = e.target.value;
                 }
-                if (/^c[0-6]$/.test(e.target.id)) {
                   if (/^c[0-6]$/.test(e.target.id) || e.target.id === "axc") {
                     const qex = $("quick-ex"); if (qex) qex.value = "custom"; panel.querySelectorAll(".pill").forEach(p => p.setAttribute("aria-pressed", "false"));
                   }
