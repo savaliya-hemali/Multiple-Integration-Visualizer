@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id), TAU = Math.PI * 2, PI = Math.PI, sq = Math.sqrt, cos = Math.cos, sin = Math.sin;
 const c = $("c"), g = c.getContext("2d"); let W, H;
-const S = { mode: "cart", ord: "I", sys: "cart", ax: "x", eq: ["y=x^2/2", "y=2x"], vw: "3", tv: "3", dv: "3", pl: "xy", mt: "mid", fxy: "1", frt: "1", fxyz: "1", lockedView: false, sliderMeta: {}, hiddenEq: {}, revVar: "x" };
+const S = { mode: "cart", ord: "I", sys: "cart", ax: "x", eq: ["y=x^2/2", "y=2x"], vw: "2", tv: "2", dv: "2", pl: "xy", mt: "mid", fxy: "1", frt: "1", fxyz: "1", lockedView: false, sliderMeta: {}, hiddenEq: {}, revVar: "x" };
 let yaw = -.7, pit = .45, zoom3D = 1, lastPinchDist = 0, drag = null, camAnim = 0;
 const reset3DView = () => { cancelAnimationFrame(camAnim); yaw = -.7; pit = .45; zoom3D = 1; };
 function tween3D(toYaw, toPit, toZoom, ms = 320) {
@@ -1374,6 +1374,7 @@ function renderRevAnimStep(step, prog = 1) {
     S.vw = targetView;
     V.k2 = "";
     panel.querySelectorAll("#vw button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === targetView));
+    if (typeof syncGlidePills === "function") syncGlidePills(false);
   }
   if (step >= 7 && $("ang")) {
     const e = 1 - Math.pow(1 - revAnim.prog, 3);
@@ -3335,7 +3336,6 @@ function drawRev() {
     const sl = t => `<div class="field"><div class="slider-header"><label for="n">${t}</label><span class="slider-val" id="nv">14</span></div><input type="range" id="n" min="3" max="40" value="14"></div>`;
     panel.innerHTML = S.mode === "polar" ? `<div class="field"><label for="quick-ex">Quick examples</label>${pills(list0, activeIdx)}</div><div id="cf">${cfP()}</div>${viewField("dv", "3", "2")}${sl("Wedges")}`
       : S.mode === "tri" ? `<div class="field"><label>Coordinate system</label><div class="seg" id="sys"><button type="button" data-v="cart">Cartesian</button><button type="button" data-v="cyl">Cylindrical</button><button type="button" data-v="sph">Spherical</button></div></div><div class="field"><label for="quick-ex">Quick examples</label>${pills(list0, activeIdx)}</div><div id="cf">${fld(S.sys === "cyl" ? "f(r, θ, z) [use t for θ]" : S.sys === "sph" ? "f(ρ, θ, φ) [use p for ρ, t for θ, phi for φ]" : "f(x, y, z)", "c0", S.fxyz || "1", "e.g. 1, x+y+z, x^2+y^2+z^2") + cf3()}</div>${viewField("tv", "3", "2", "3D solid", "2D projection")}<div class="field" id="pl-field"${S.tv === "2" ? "" : ' style="display:none"'}><label>Projection plane</label><div class="seg" id="pl"><button type="button" data-v="xy">xy</button><button type="button" data-v="xz">xz</button><button type="button" data-v="yz">yz</button></div></div>`
-        : S.mode === "rev" ? `<div class="field"><label for="quick-ex">Quick examples</label>${pills(list0, activeIdx)}</div><div id="cf">${cfR()}</div><div class="field"><label>Revolve about</label><div class="seg" id="ax"><button type="button" data-v="x">y = c (x-axis)</button><button type="button" data-v="y">x = c (y-axis)</button></div></div><div class="field"><label for="axc" id="axc-lbl">${S.ax === "y" ? "Axis line x = c (0 for y-axis)" : "Axis line y = c (0 for x-axis)"}</label><input id="axc" inputmode="none" value="0" placeholder="0" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Axis of revolution constant"></div><div class="field"><div class="slider-header"><label for="ang">Sweep angle</label><span class="slider-val" id="angv">360°</span></div><input type="range" id="ang" min="0" max="360" value="360"></div>${viewField("vw", "3", "2", "3D solid", "2D graph")}<button type="button" class="btn" id="play">Play revolution</button>`
           : S.mode === "rev" ? `<div class="field"><label for="quick-ex">Quick examples</label>${pills(list0, activeIdx)}</div><div id="cf">${cfR()}</div><div class="field"><label>Revolve about</label><div class="seg" id="ax"><button type="button" data-v="x">y = c (x-axis)</button><button type="button" data-v="y">x = c (y-axis)</button></div></div><div class="field"><label for="axc" id="axc-lbl">${S.ax === "y" ? "Axis line x = c (0 for y-axis)" : "Axis line y = c (0 for x-axis)"}</label><input id="axc" inputmode="none" value="0" placeholder="0" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Axis of revolution constant"></div><div class="field"><div class="slider-header"><label for="ang">Sweep angle</label><span class="slider-val" id="angv">360°</span></div><input type="range" id="ang" min="0" max="360" value="360"></div>${viewField("vw", "3", "2", "3D solid", "2D graph")}<button type="button" class="btn" id="play">Play revolution</button><div class="field" id="rev-anim-field" style="margin-top:12px"><label>Step-by-step animation</label><div class="rev-anim-bar"><button type="button" class="seg-btn" id="rev-anim-back" title="Previous step" aria-label="Previous animation step" disabled>◀ Back</button><button type="button" class="btn rev-anim-play" id="rev-anim-play" aria-label="Play step-by-step animation">▶ Play</button><button type="button" class="seg-btn" id="rev-anim-next" title="Next step" aria-label="Next animation step">Next ▶</button></div><div class="rev-anim-status" id="rev-anim-status">Ready: X-axis → Y-axis → Graph → Limits → Region → Axis → 3D</div></div>`
             : `<div class="field"><label for="quick-ex">Quick examples</label>${pills(list0, activeIdx)}</div><div id="cf">${cfC()}</div>${viewField("dv", "3", "2")}<div class="field"><label>Order of integration</label><div class="seg" id="ord"><button type="button" data-v="I">dy dx</button><button type="button" data-v="II">dx dy</button></div></div>${sl("Strips")}`;
     if (selItem && selItem.v) selItem.v.forEach((v, i) => { const el = $("c" + (i + 1)); if (el) el.value = v });
@@ -3343,10 +3343,33 @@ function drawRev() {
     if (selItem && selItem.ax) S.ax = selItem.ax;
     update()
   }
+  function syncGlidePills(instant = false) {
+    document.querySelectorAll("#tabs, #ctl .seg").forEach(seg => {
+      const active = seg.querySelector("button[aria-pressed='true']");
+      if (!active || !active.offsetWidth) return;
+      let pill = seg.querySelector(":scope > .glide-pill");
+      const isNew = !pill;
+      if (isNew) {
+        pill = document.createElement("span");
+        pill.className = "glide-pill glide-instant";
+        pill.setAttribute("aria-hidden", "true");
+        seg.insertBefore(pill, seg.firstChild);
+        seg.classList.add("has-glide");
+      }
+      if (instant && !isNew) pill.classList.add("glide-instant");
+      pill.style.width = active.offsetWidth + "px";
+      pill.style.height = active.offsetHeight + "px";
+      pill.style.transform = `translate3d(${active.offsetLeft}px, ${active.offsetTop}px, 0)`;
+      if (isNew || instant) {
+        requestAnimationFrame(() => pill.classList.remove("glide-instant"));
+      }
+    });
+  }
   function update() {
     if ($("nv") && $("n")) $("nv").textContent = $("n").value;
     if ($("axc-lbl")) $("axc-lbl").textContent = S.ax === "y" ? "Axis line x = c (0 for y-axis)" : "Axis line y = c (0 for x-axis)";
     panel.querySelectorAll(".seg button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === (b.parentElement.id === "rev-var" ? S.revVar : b.parentElement.id === "ord" ? S.ord : b.parentElement.id === "ax" ? S.ax : b.parentElement.id === "vw" ? S.vw : b.parentElement.id === "dv" ? S.dv : b.parentElement.id === "mt" ? S.mt : b.parentElement.id === "sys" ? S.sys : b.parentElement.id === "tv" ? S.tv : b.parentElement.id === "pl" ? S.pl : S.mode)));
+    syncGlidePills(false);
     const ov = $("stage-overlay");
     if (ov) ov.hidden = false;
     const badge = $("stage-mode-badge");
@@ -3359,11 +3382,9 @@ function drawRev() {
       else badge.textContent = "Visualizer";
     }
     updateLockUI();
-    try { if (S.mode === "cart") drawCart(); else if (S.mode === "polar") drawPolar(); else if (S.mode === "tri") drawTri(); else if (S.mode === "rev") drawRev(); else if (S.mode === "gr") drawGr(); else if (S.mode === "one") drawOne(); } catch (e) { setStageBadge(""); $("out").innerHTML = `<div style="color:#b42318">${esc(e.message)}</div>` }
     try { if (S.mode === "cart") drawCart(); else if (S.mode === "polar") drawPolar(); else if (S.mode === "tri") drawTri(); else if (S.mode === "rev") drawRev(); else if (S.mode === "gr") drawGr(); else if (S.mode === "one") drawOne(); } catch (e) { setStageBadge(""); $("out").innerHTML = `<div style="color:#b42318">${esc(e.message)}</div>`; drawCanvasError(e.message) }
   }
   panel.addEventListener("click", e => {
-    if (e.target.id === "play") { play(); return }
     if (e.target.closest("#rev-anim-play")) { revAnimPlayToggle(); return }
     if (e.target.closest("#rev-anim-next")) { revAnimNext(); return }
     if (e.target.closest("#rev-anim-back")) { revAnimBack(); return }
@@ -3411,8 +3432,6 @@ function drawRev() {
     if (b.parentElement.id === "ord") S.ord = b.dataset.v;
     else if (b.parentElement.id === "ax") S.ax = b.dataset.v;
     else if (b.parentElement.id === "mt") S.mt = b.dataset.v;
-    else if (b.parentElement.id === "vw") { S.vw = b.dataset.v; V.k2 = "" }
-    else if (b.parentElement.id === "vw") { cancelAnimationFrame(raf); S.vw = b.dataset.v; V.k2 = "" }
     else if (b.parentElement.id === "vw") { stopRevAnim(true); cancelAnimationFrame(raf); S.vw = b.dataset.v; V.k2 = "" }
     else if (b.parentElement.id === "dv") { S.dv = b.dataset.v; V.k2 = "" }
     else if (b.parentElement.id === "sys") { S.sys = b.dataset.v; info = {}; build(0); return }
@@ -3562,7 +3581,7 @@ function drawRev() {
     if (S.mode === mode) return;
     cancelSliderAnim();
     S.mode = mode;
-    if (S.mode === "rev") S.vw = "3";
+    if (S.mode === "rev") S.vw = "2";
     if (push) {
       try { history.pushState({ mode: S.mode }, "", "#" + S.mode); } catch (_) { }
     }
@@ -3583,6 +3602,7 @@ function drawRev() {
       }
       size();
       update();
+      if (typeof syncGlidePills === "function") syncGlidePills(true);
     }, 80);
   });
   const KP = { mode: "math", shift: false, funcsOpen: false, sound: false, native: false };
@@ -4071,7 +4091,7 @@ function drawRev() {
   const initHash = location.hash.replace(/^#/, "");
   if (VALID_MODES.includes(initHash)) {
     S.mode = initHash;
-    if (S.mode === "rev") S.vw = "3";
+    if (S.mode === "rev") S.vw = "2";
   }
   try {
     history.replaceState({ mode: S.mode }, "", "#" + S.mode);

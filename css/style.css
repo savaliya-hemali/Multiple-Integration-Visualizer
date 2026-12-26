@@ -2342,3 +2342,621 @@ kbd {
     color: var(--mute);
     line-height: 1.35;
 }
+
+/* ==========================================================================
+   Apple-Inspired Liquid Glass Theme (Light & Dark)
+   ========================================================================== */
+
+:root {
+    --glass-bg: rgba(255, 255, 255, 0.56);
+    --glass-bg-strong: rgba(255, 255, 255, 0.72);
+    --glass-bg-subtle: rgba(255, 255, 255, 0.42);
+    --glass-border: rgba(255, 255, 255, 0.72);
+    --glass-border-outer: rgba(15, 23, 42, 0.08);
+    --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 -1px 0 rgba(255, 255, 255, 0.25);
+    --glass-shadow: 0 18px 42px -14px rgba(15, 23, 42, 0.14), 0 4px 14px -4px rgba(15, 23, 42, 0.06);
+    --glass-shadow-sm: 0 6px 18px -6px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.05);
+    --glass-blur: blur(26px) saturate(185%);
+    --accent: #007aff;
+    --accent-hover: #0066dc;
+    --accent-subtle: rgba(0, 122, 255, 0.11);
+    --accent-glow: rgba(0, 122, 255, 0.24);
+    --bg: #eef3fb;
+    --line: rgba(15, 23, 42, 0.10);
+    --radius-md: 14px;
+    --radius-lg: 22px;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+        --glass-bg: rgba(22, 28, 42, 0.56);
+        --glass-bg-strong: rgba(30, 38, 56, 0.72);
+        --glass-bg-subtle: rgba(255, 255, 255, 0.06);
+        --glass-border: rgba(255, 255, 255, 0.16);
+        --glass-border-outer: rgba(255, 255, 255, 0.08);
+        --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.20), inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+        --glass-shadow: 0 22px 48px -14px rgba(0, 0, 0, 0.62), 0 6px 18px -4px rgba(0, 0, 0, 0.38);
+        --glass-shadow-sm: 0 8px 20px -6px rgba(0, 0, 0, 0.45);
+        --accent: #0a84ff;
+        --accent-hover: #3399ff;
+        --accent-subtle: rgba(10, 132, 255, 0.18);
+        --accent-glow: rgba(10, 132, 255, 0.36);
+        --bg: #070b14;
+        --line: rgba(255, 255, 255, 0.12);
+    }
+}
+
+:root[data-theme="dark"] {
+    --glass-bg: rgba(22, 28, 42, 0.56);
+    --glass-bg-strong: rgba(30, 38, 56, 0.72);
+    --glass-bg-subtle: rgba(255, 255, 255, 0.06);
+    --glass-border: rgba(255, 255, 255, 0.16);
+    --glass-border-outer: rgba(255, 255, 255, 0.08);
+    --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.20), inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+    --glass-shadow: 0 22px 48px -14px rgba(0, 0, 0, 0.62), 0 6px 18px -4px rgba(0, 0, 0, 0.38);
+    --glass-shadow-sm: 0 8px 20px -6px rgba(0, 0, 0, 0.45);
+    --accent: #0a84ff;
+    --accent-hover: #3399ff;
+    --accent-subtle: rgba(10, 132, 255, 0.18);
+    --accent-glow: rgba(10, 132, 255, 0.36);
+    --bg: #070b14;
+    --line: rgba(255, 255, 255, 0.12);
+}
+
+/* Luminous ambient mesh behind frosted glass */
+body {
+    background-color: var(--bg);
+    background-image:
+        radial-gradient(60rem 42rem at 8% -6%, rgba(56, 189, 248, 0.28), transparent 62%),
+        radial-gradient(52rem 40rem at 92% 4%, rgba(167, 139, 250, 0.26), transparent 60%),
+        radial-gradient(48rem 36rem at 72% 96%, rgba(52, 211, 153, 0.22), transparent 60%),
+        radial-gradient(42rem 32rem at 18% 88%, rgba(251, 113, 133, 0.18), transparent 62%),
+        linear-gradient(145deg, #f5f8ff 0%, #eaf1fc 48%, #f2f7f9 100%);
+    background-attachment: fixed;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) body {
+        background-image:
+            radial-gradient(60rem 42rem at 8% -4%, rgba(14, 165, 233, 0.24), transparent 60%),
+            radial-gradient(52rem 40rem at 92% 6%, rgba(139, 92, 246, 0.26), transparent 58%),
+            radial-gradient(48rem 36rem at 74% 96%, rgba(16, 185, 129, 0.18), transparent 60%),
+            radial-gradient(40rem 30rem at 14% 88%, rgba(244, 63, 94, 0.14), transparent 62%),
+            linear-gradient(145deg, #070b14 0%, #0b1222 52%, #080f1d 100%);
+    }
+}
+
+:root[data-theme="dark"] body {
+    background-image:
+        radial-gradient(60rem 42rem at 8% -4%, rgba(14, 165, 233, 0.24), transparent 60%),
+        radial-gradient(52rem 40rem at 92% 6%, rgba(139, 92, 246, 0.26), transparent 58%),
+        radial-gradient(48rem 36rem at 74% 96%, rgba(16, 185, 129, 0.18), transparent 60%),
+        radial-gradient(40rem 30rem at 14% 88%, rgba(244, 63, 94, 0.14), transparent 62%),
+        linear-gradient(145deg, #070b14 0%, #0b1222 52%, #080f1d 100%);
+}
+
+/* Frosted glass panels & stage */
+.panel {
+    background: var(--glass-bg);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--glass-highlight), var(--glass-shadow), 0 0 0 0.5px var(--glass-border-outer);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+    border-radius: var(--radius-lg);
+}
+
+.stage {
+    background: var(--stage-bg);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--glass-highlight), var(--glass-shadow), 0 0 0 0.5px var(--glass-border-outer);
+    border-radius: var(--radius-lg);
+}
+
+/* Capsule tab bar */
+#tabs {
+    background: var(--glass-bg);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--glass-highlight), var(--glass-shadow-sm), 0 0 0 0.5px var(--glass-border-outer);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+    border-radius: 9999px;
+    padding: 5px;
+    gap: 4px;
+}
+
+#tabs button {
+    border-radius: 9999px;
+    padding: 8px 14px;
+    transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#tabs button[aria-pressed="true"],
+:root[data-theme="dark"] #tabs button[aria-pressed="true"] {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.78));
+    color: var(--accent);
+    border: 1px solid rgba(255, 255, 255, 0.9);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 1), 0 6px 16px -6px rgba(15, 23, 42, 0.20);
+}
+
+:root[data-theme="dark"] #tabs button[aria-pressed="true"] {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.10));
+    color: #7cc0ff;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 8px 18px -6px rgba(0, 0, 0, 0.45);
+}
+
+/* Glass header & stage floating controls */
+.brand-badge {
+    background: var(--glass-bg-strong);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--glass-highlight), var(--glass-shadow-sm);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+}
+
+.action-btn,
+.theme-btn,
+.stage-btn,
+.stage-lock-btn {
+    background: var(--glass-bg-strong);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--glass-highlight), var(--glass-shadow-sm), 0 0 0 0.5px var(--glass-border-outer);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+}
+
+.action-btn,
+.theme-btn {
+    border-radius: 9999px;
+}
+
+.action-btn:hover,
+.theme-btn:hover,
+.stage-btn:hover,
+.stage-lock-btn:hover {
+    background: var(--glass-bg-strong);
+    border-color: var(--accent);
+    box-shadow: var(--glass-highlight), 0 10px 22px -6px var(--accent-glow);
+}
+
+/* Recessed translucent inputs & dropdowns */
+.field > input:not([type="range"]),
+.two input,
+select,
+select.quick-ex-select,
+.quick-ex-select {
+    background-color: var(--glass-bg-subtle);
+    border: 1px solid var(--glass-border);
+    box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.05), inset 0 -1px 0 rgba(255, 255, 255, 0.35);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-radius: 13px;
+}
+
+:root[data-theme="dark"] .field > input:not([type="range"]),
+:root[data-theme="dark"] .two input,
+:root[data-theme="dark"] select,
+:root[data-theme="dark"] .quick-ex-select {
+    background-color: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+.field > input:not([type="range"]):focus,
+.two input:focus,
+select:focus,
+.quick-ex-select:focus {
+    background-color: var(--glass-bg-strong);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3.5px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+/* Segmented controls & liquid blue primary buttons */
+.seg {
+    background: var(--glass-bg-subtle);
+    border: 1px solid var(--glass-border);
+    border-radius: 14px;
+    padding: 4px;
+    gap: 4px;
+}
+
+.seg button {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 10px;
+}
+
+.seg button[aria-pressed="true"],
+.btn,
+.action-btn.active,
+.action-btn[aria-pressed="true"] {
+    background: linear-gradient(180deg, #2d95ff 0%, #007aff 100%);
+    border: 1px solid rgba(255, 255, 255, 0.32);
+    color: #ffffff;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 8px 20px -6px var(--accent-glow);
+}
+
+.btn {
+    border-radius: 14px;
+}
+
+.btn:hover {
+    background: linear-gradient(180deg, #3da0ff 0%, #006be0 100%);
+    border-color: rgba(255, 255, 255, 0.42);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 12px 24px -6px var(--accent-glow);
+}
+
+/* Animation bar glass buttons */
+.rev-anim-bar .seg-btn {
+    background: var(--glass-bg-strong);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--glass-highlight), var(--glass-shadow-sm);
+    border-radius: 12px;
+}
+
+/* Frosted modal dialog */
+.dialog-card {
+    background: var(--glass-bg-strong);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--glass-highlight), var(--glass-shadow);
+    backdrop-filter: blur(32px) saturate(190%);
+    -webkit-backdrop-filter: blur(32px) saturate(190%);
+    border-radius: 24px;
+}
+
+/* Clean glass fallback for browsers without backdrop-filter */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .panel,
+    #tabs,
+    .action-btn,
+    .theme-btn,
+    .stage-btn,
+    .stage-lock-btn,
+    .dialog-card {
+        background: var(--panel);
+    }
+}
+
+/* ==========================================================================
+   Tap Pill Glide Effect (Sliding Liquid-Glass Toggle Indicator)
+   ========================================================================== */
+
+#tabs,
+.seg {
+    position: relative;
+    isolation: isolate;
+}
+
+#tabs > button,
+.seg > button {
+    position: relative;
+    z-index: 1;
+}
+
+.glide-pill {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 0;
+    pointer-events: none;
+    border-radius: 10px;
+    background: linear-gradient(180deg, #2d95ff 0%, #007aff 100%);
+    border: 1px solid rgba(255, 255, 255, 0.34);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.48), 0 8px 20px -6px var(--accent-glow);
+    transition:
+        transform 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+        width 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+        height 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+        opacity 0.2s ease;
+    will-change: transform, width, height;
+}
+
+#tabs .glide-pill {
+    border-radius: 9999px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(255, 255, 255, 0.78));
+    border: 1px solid rgba(255, 255, 255, 0.92);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 1), 0 6px 16px -6px rgba(15, 23, 42, 0.22);
+}
+
+:root[data-theme="dark"] #tabs .glide-pill {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.20), rgba(255, 255, 255, 0.11));
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 8px 18px -6px rgba(0, 0, 0, 0.48);
+}
+
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) #tabs .glide-pill {
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.20), rgba(255, 255, 255, 0.11));
+        border: 1px solid rgba(255, 255, 255, 0.24);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 8px 18px -6px rgba(0, 0, 0, 0.48);
+    }
+}
+
+.has-glide > button[aria-pressed="true"],
+:root[data-theme="dark"] .has-glide > button[aria-pressed="true"] {
+    background: transparent !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+}
+
+.glide-pill.glide-instant {
+    transition: none !important;
+}
+
+/* Clean subtle tap feedback (no squash) */
+.btn,
+#tabs button,
+.seg button,
+.rev-anim-bar .seg-btn,
+.action-btn,
+.theme-btn,
+.stage-btn,
+.stage-lock-btn,
+.pill,
+.dialog-close-btn {
+    transition:
+        transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+        background 0.2s ease,
+        background-color 0.2s ease,
+        border-color 0.2s ease,
+        box-shadow 0.22s ease,
+        color 0.2s ease;
+}
+
+.btn:active:not(:disabled),
+.rev-anim-bar .seg-btn:active:not(:disabled),
+.action-btn:active,
+.theme-btn:active,
+.stage-btn:active,
+.stage-lock-btn:active,
+.pill:active,
+.dialog-close-btn:active,
+#tabs button:active,
+.seg button:active {
+    transform: scale(0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .glide-pill,
+    .btn,
+    #tabs button,
+    .seg button,
+    .rev-anim-bar .seg-btn,
+    .action-btn,
+    .theme-btn,
+    .stage-btn,
+    .stage-lock-btn,
+    .pill,
+    .dialog-close-btn {
+        transition: none !important;
+    }
+
+    .btn:active:not(:disabled),
+    .rev-anim-bar .seg-btn:active:not(:disabled),
+    .action-btn:active,
+    .theme-btn:active,
+    .stage-btn:active,
+    .stage-lock-btn:active,
+    .pill:active,
+    .dialog-close-btn:active,
+    #tabs button:active,
+    .seg button:active {
+        transform: none;
+    }
+}
+
+/* ==========================================================================
+   Enhanced Mobile & Tablet Responsiveness
+   ========================================================================== */
+
+html,
+body {
+    overflow-x: clip;
+}
+
+@media (max-width: 860px) {
+    .wrap {
+        padding-top: max(12px, env(safe-area-inset-top, 0px));
+        padding-right: max(12px, env(safe-area-inset-right, 0px));
+        padding-bottom: max(56px, calc(env(safe-area-inset-bottom, 0px) + 40px));
+        padding-left: max(12px, env(safe-area-inset-left, 0px));
+        gap: 12px;
+    }
+
+    header {
+        order: 1;
+        gap: 10px;
+    }
+
+    /* Put the live visualizer right under the header on mobile */
+    .sc {
+        order: 2;
+    }
+
+    section.panel {
+        order: 3;
+        padding: 14px;
+    }
+
+    .stage {
+        position: relative;
+        top: 0;
+        height: clamp(290px, 46dvh, 430px);
+        border-radius: 18px;
+    }
+
+    #tabs {
+        width: 100%;
+        display: flex;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scroll-snap-type: x proximity;
+        scrollbar-width: none;
+        padding: 4px;
+        gap: 4px;
+    }
+
+    #tabs::-webkit-scrollbar {
+        display: none;
+    }
+
+    #tabs button {
+        flex: 0 0 auto;
+        white-space: nowrap;
+        min-height: 40px;
+        padding: 8px 14px;
+        font-size: 13px;
+    }
+
+    .header-content p {
+        font-size: 13px;
+        line-height: 1.4;
+    }
+
+    /* Comfortable touch targets */
+    .action-btn,
+    .theme-btn {
+        width: 40px;
+        height: 40px;
+    }
+
+    .stage-btn,
+    .stage-zoom-btn,
+    .stage-lock-btn {
+        width: 38px;
+        height: 38px;
+        min-height: 38px;
+    }
+
+    .field {
+        margin-bottom: 12px;
+    }
+
+    .field > input:not([type="range"]),
+    .two input,
+    select,
+    .quick-ex-select {
+        font-size: 16px; /* Prevents iOS auto-zoom on focus */
+        min-height: 44px;
+        padding: 9px 12px;
+    }
+
+    .quick-ex-select {
+        padding-right: 34px;
+    }
+
+    .seg button,
+    .btn {
+        min-height: 44px;
+        font-size: 13.5px;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+        width: 22px;
+        height: 22px;
+        margin-top: -8px;
+    }
+
+    input[type="range"]::-moz-range-thumb {
+        width: 22px;
+        height: 22px;
+    }
+
+    .rev-anim-bar {
+        grid-template-columns: 1fr 1.2fr 1fr;
+        gap: 6px;
+    }
+
+    .rev-anim-bar .seg-btn,
+    .rev-anim-bar .rev-anim-play {
+        min-height: 44px;
+        font-size: 12.5px;
+        padding: 8px 6px;
+    }
+
+    .accessible-dialog {
+        width: min(94vw, 520px);
+        max-height: 88dvh;
+    }
+
+    .dialog-card {
+        max-height: 88dvh;
+        overflow-y: auto;
+        border-radius: 20px;
+    }
+}
+
+@media (max-width: 520px) {
+    /* Keep side-by-side limit pairs (from … to) compact on phones */
+    .two {
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+    }
+
+    .header-brand {
+        gap: 8px;
+        flex-wrap: wrap;
+    }
+
+    .brand-badge {
+        padding: 3px 9px;
+        font-size: 10px;
+    }
+
+    .header-title,
+    .header-content h1 {
+        font-size: 20px;
+        margin-bottom: 0;
+    }
+
+    .header-content {
+        display: none;
+    }
+
+    .stage {
+        height: clamp(260px, 42dvh, 360px);
+    }
+
+    .stage-overlay {
+        top: 8px;
+        right: 8px;
+        gap: 5px;
+    }
+
+    .stage-btn,
+    .stage-zoom-btn,
+    .stage-lock-btn {
+        width: 34px;
+        height: 34px;
+        min-height: 34px;
+    }
+
+    .panel {
+        border-radius: 18px;
+    }
+
+    .rev-anim-bar .seg-btn,
+    .rev-anim-bar .rev-anim-play {
+        font-size: 12px;
+        padding: 8px 4px;
+    }
+}
+
+@media (max-width: 360px) {
+    .wrap {
+        padding-left: 8px;
+        padding-right: 8px;
+    }
+
+    .action-btn,
+    .theme-btn {
+        width: 36px;
+        height: 36px;
+    }
+
+    .rev-anim-bar .seg-btn,
+    .rev-anim-bar .rev-anim-play {
+        font-size: 11px;
+    }
+}
