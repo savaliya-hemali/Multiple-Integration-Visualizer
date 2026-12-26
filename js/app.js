@@ -4189,14 +4189,17 @@ function drawRev() {
       savedSp = localStorage.getItem("calc_studio_smartpanel");
     } catch (_) { }
 
+    if (!isWidescreenDisplay()) {
+      setSmartPanelMode(false, false);
+      return;
+    }
+
     if (savedSp === "1") {
       setSmartPanelMode(true, false);
     } else if (savedSp === "0") {
       setSmartPanelMode(false, false);
     } else {
-      if (isWidescreenDisplay()) {
-        setSmartPanelMode(true, false);
-      }
+      setSmartPanelMode(true, false);
     }
   }
 
