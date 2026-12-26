@@ -2296,3 +2296,49 @@ kbd {
     cursor: pointer;
     min-height: auto !important;
 }
+
+/* Revolution Step-by-Step Animation Bar */
+.rev-anim-bar {
+    display: grid;
+    grid-template-columns: 1fr 1.25fr 1fr;
+    gap: 6px;
+    align-items: stretch;
+}
+
+.rev-anim-bar .seg-btn {
+    padding: 8px 6px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--panel-alt);
+    color: var(--ink);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+}
+
+.rev-anim-bar .seg-btn:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: var(--accent-subtle);
+}
+
+.rev-anim-bar .seg-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.rev-anim-bar .rev-anim-play {
+    padding: 8px 8px;
+    font-size: 12.5px;
+    white-space: nowrap;
+}
+
+.rev-anim-status {
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--mute);
+    line-height: 1.35;
+}
